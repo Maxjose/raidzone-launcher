@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RaidZone — Comunidad &amp; Launcher de Minecraft</title>
+    <meta
+      name="description"
+      content="RaidZone es una comunidad de Minecraft enfocada en modpacks competitivos, eventos organizados y servidores estables. Descarga RaidZone Launcher."
+    />
+    <link rel="icon" type="image/png" href="/assets/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Chakra+Petch:wght@600;700&family=Share+Tech+Mono&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/style.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="/">
+          <img src="/assets/logo.png" alt="RaidZone" />
+          <div>RAID<span>ZONE</span></div>
+        </a>
+        <nav class="nav-links">
+          <a href="#comunidad" class="active">Comunidad</a>
+          <a href="#launcher">Launcher</a>
+          <a href="#modpacks">Modpacks</a>
+          <a href="#discord">Discord</a>
+          <a class="btn btn-sm btn-primary" href="/launcher/">Descargar</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <!-- 1. PORTADA / COMUNIDAD -->
+      <section id="comunidad" class="hero">
+        <div class="container">
+          <img class="hero-logo" src="/assets/logo.png" alt="RaidZone Logo" />
+          <div><span class="eyebrow">Comunidad Gaming · Minecraft Modded</span></div>
+          <h1>Bienvenido a <span>RaidZone</span></h1>
+          <p>
+            Somos una comunidad enfocada en crear experiencias de Minecraft con mods bien
+            optimizadas, temporadas organizadas, combate táctico y servidores estables para
+            jugar en equipo sin complicaciones técnicas.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="/launcher/">Descargar RaidZone Launcher</a>
+            <a
+              class="btn btn-discord"
+              href="https://discord.gg/uDSpwdBfnt"
+              target="_blank"
+              rel="noopener"
+            >
+              Unirse al Discord
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. SECCIÓN DEL LAUNCHER -->
+      <section id="launcher" class="section">
+        <div class="container">
+          <div class="launcher-box">
+            <div>
+              <span class="eyebrow">Todo en un solo lugar</span>
+              <h2 style="margin:0 0 10px;font-family:var(--font-display);font-size:32px">
+                RaidZone Launcher
+              </h2>
+              <p style="margin:0;color:#cbd5e1">
+                Olvídate de instalar mods a mano o pelearte con versiones de Java. Nuestro
+                launcher oficial reúne todos los modpacks de la comunidad en una interfaz
+                rápida y moderna.
+              </p>
+              <ul class="feature-list">
+                <li>Explora, instala y actualiza cada modpack de forma individual</li>
+                <li>Descargas paralelas con verificación SHA-256 y Java automático</li>
+                <li>Compatible con cuentas oficiales de Microsoft y Modo Offline</li>
+                <li>Disponible para Windows y macOS con actualizaciones automáticas</li>
+              </ul>
+              <a class="btn btn-primary" href="/launcher/">Ir a la página de descarga →</a>
+            </div>
+            <div class="launcher-stats">
+              <div class="stat-card">
+                <div class="stat-val" data-launcher-version>v1.0.0</div>
+                <div class="stat-label">Versión más reciente</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-val">Win &amp; Mac</div>
+                <div class="stat-label">Instaladores firmados</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-val">SHA-256</div>
+                <div class="stat-label">Integridad garantizada</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-val">Auto-Java</div>
+                <div class="stat-label">Sin configuración manual</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. MODPACKS DISPONIBLES (dinámico desde catalog.json) -->
+      <section id="modpacks" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Modpacks Oficiales</h2>
+            <p>
+              Todos los modpacks listados se instalan y mantienen actualizados directamente
+              desde RaidZone Launcher.
+            </p>
+          </div>
+          <div id="modpacksGrid" class="pack-grid">
+            <article class="pack-card">
+              <div class="pack-body">
+                <h3 class="pack-title">PLOMO</h3>
+                <div class="pack-meta">MC 1.21.1 · NeoForge 21.1.268</div>
+                <p class="pack-desc">
+                  Supervivencia táctica, armas modernas, facciones y acción sin tregua en la
+                  comunidad RaidZone.
+                </p>
+                <div>
+                  <a class="btn btn-sm btn-primary" href="/launcher/">Jugar en RaidZone Launcher</a>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. DISCORD -->
+      <section id="discord" class="section">
+        <div class="container">
+          <div class="discord-box">
+            <div>
+              <h2>Únete a nuestro Discord</h2>
+              <p>
+                Entérate de nuevos modpacks, eventos, fechas de apertura, soporte técnico y
+                forma tu escuadra con el resto de la comunidad.
+              </p>
+            </div>
+            <a
+              class="btn btn-discord"
+              href="https://discord.gg/uDSpwdBfnt"
+              target="_blank"
+              rel="noopener"
+            >
+              Entrar al Discord de RaidZone
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <span>© RaidZone · Comunidad de Minecraft</span>
+        <span>
+          <a href="/launcher/">Descargar Launcher</a> ·
+          <a href="https://github.com/Maxjose/raidzone-launcher" target="_blank" rel="noopener">GitHub</a> ·
+          <a href="https://discord.gg/uDSpwdBfnt" target="_blank" rel="noopener">Discord</a>
+        </span>
+      </div>
+    </footer>
+
+    <script src="/js/site.js"></script>
+  </body>
+</html>
