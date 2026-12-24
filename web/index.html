@@ -37,7 +37,9 @@
     <main>
       <!-- 1. PORTADA / COMUNIDAD -->
       <section id="comunidad" class="hero">
-        <div class="container">
+        <canvas id="heroCanvas" class="hero-canvas" aria-hidden="true"></canvas>
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="container hero-content">
           <img class="hero-logo" src="/assets/logo.png" alt="RaidZone Logo" />
           <div><span class="eyebrow">Comunidad Gaming · Minecraft Modded</span></div>
           <h1>Bienvenido a <span>RaidZone</span></h1>
@@ -58,6 +60,7 @@
             </a>
           </div>
         </div>
+        <a class="hero-scroll" href="#launcher" aria-label="Desplazar hacia abajo">↓</a>
       </section>
 
       <!-- 2. SECCIÓN DEL LAUNCHER -->

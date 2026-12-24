@@ -113,4 +113,109 @@
       })
       .catch(function () {});
   }
+
+  // 3. Animated tactical node/line constellation background in the full-height hero.
+  var canvas = document.getElementById("heroCanvas");
+  if (canvas && canvas.getContext) {
+    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var ctx = canvas.getContext("2d");
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = 0, h = 0;
+    var nodes = [];
+    var mouse = { x: -9999, y: -9999 };
+
+    function resize() {
+      w = canvas.clientWidth || window.innerWidth;
+      h = canvas.clientHeight || window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      var count = Math.max(36, Math.min(82, Math.floor((w * h) / 17000)));
+      nodes = [];
+      for (var i = 0; i < count; i++) {
+        nodes.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: (Math.random() - 0.5) * 0.45,
+          vy: (Math.random() - 0.5) * 0.45,
+          r: 1.4 + Math.random() * 1.8,
+          crimson: Math.random() < 0.38
+        });
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, w, h);
+      var maxDist = 145;
+
+      for (var i = 0; i < nodes.length; i++) {
+        var a = nodes[i];
+        if (!reduced) {
+          a.x += a.vx;
+          a.y += a.vy;
+          if (a.x < -20) a.x = w + 20;
+          if (a.x > w + 20) a.x = -20;
+          if (a.y < -20) a.y = h + 20;
+          if (a.y > h + 20) a.y = -20;
+        }
+
+        // Connect to nearby nodes
+        for (var j = i + 1; j < nodes.length; j++) {
+          var b = nodes[j];
+          var dx = a.x - b.x;
+          var dy = a.y - b.y;
+          var dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < maxDist) {
+            var alpha = (1 - dist / maxDist) * 0.28;
+            ctx.strokeStyle = (a.crimson || b.crimson)
+              ? "rgba(225, 29, 53, " + alpha.toFixed(3) + ")"
+              : "rgba(148, 163, 184, " + (alpha * 0.65).toFixed(3) + ")";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+
+        // Subtle attraction line to mouse pointer
+        var mdx = a.x - mouse.x;
+        var mdy = a.y - mouse.y;
+        var mdist = Math.sqrt(mdx * mdx + mdy * mdy);
+        if (mdist < 160) {
+          var mAlpha = (1 - mdist / 160) * 0.45;
+          ctx.strokeStyle = "rgba(255, 42, 68, " + mAlpha.toFixed(3) + ")";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(mouse.x, mouse.y);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = a.crimson ? "rgba(255, 42, 68, 0.85)" : "rgba(203, 213, 225, 0.55)";
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (!reduced) {
+        window.requestAnimationFrame(draw);
+      }
+    }
+
+    window.addEventListener("resize", resize);
+    window.addEventListener("mousemove", function (e) {
+      var rect = canvas.getBoundingClientRect();
+      mouse.x = e.clientX - rect.left;
+      mouse.y = e.clientY - rect.top;
+    });
+    window.addEventListener("mouseleave", function () {
+      mouse.x = -9999;
+      mouse.y = -9999;
+    });
+
+    resize();
+    draw();
+  }
 })();
