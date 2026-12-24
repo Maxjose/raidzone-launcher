@@ -1,0 +1,71 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RaidZone",
+  "version": "1.0.0",
+  "identifier": "com.raidzone.launcher",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RaidZone",
+        "width": 1200,
+        "height": 740,
+        "minWidth": 1000,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "backgroundColor": "#090a0d"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: asset: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": "all",
+    "publisher": "RaidZone",
+    "homepage": "https://discord.gg/uDSpwdBfnt",
+    "category": "Game",
+    "shortDescription": "Launcher oficial de la comunidad RaidZone",
+    "longDescription": "Explora, descarga, actualiza e inicia los modpacks oficiales de RaidZone para Minecraft.",
+    "copyright": "RaidZone",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Spanish", "English"],
+        "displayLanguageSelector": false
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ5QkZCRUY0NUQ2OEQ3NjYKUldSbTEyaGQ5TDYvU1VpMW1yRTJHa2VWQnJhK0JORjRQME1XeXh2V0F3aklwVDZ1ZHphOGpZWEUK",
+      "endpoints": [
+        "https://cdn.raidzone.online/launcher/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

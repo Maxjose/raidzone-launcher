@@ -1,0 +1,1417 @@
+import "./styles/main.css";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { check as checkLauncherUpdate, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+
+import logoUrl from "./assets/logo.png";
+import {
+  ipc,
+  type AccountsSnapshot,
+  type AppInfo,
+  type CatalogPack,
+  type CatalogSnapshot,
+  type DownloadProgress,
+  type LaunchProgress,
+  type PackSnapshot,
+  type Settings,
+  type VerifyProgress,
+} from "./ipc";
+import { t } from "./i18n";
+
+type DetailTab = "overview" | "changelog" | "options";
+type ModalKind = null | "accounts" | "settings" | "logs" | "uninstall";
+
+interface UiState {
+  info: AppInfo | null;
+  settings: Settings;
+  catalog: CatalogSnapshot | null;
+  accounts: AccountsSnapshot;
+  snapshots: Record<string, PackSnapshot>;
+  downloadProgress: Record<string, DownloadProgress | null>;
+  verifyProgress: Record<string, VerifyProgress | null>;
+  launchProgress: Record<string, LaunchProgress | null>;
+  runningPackId: string | null;
+
+  view: "explore" | "pack";
+  selectedPackId: string | null;
+  detailTab: DetailTab;
+  searchQuery: string;
+  activeFilter: string;
+
+  modal: ModalKind;
+  msLoginBusy: boolean;
+  offlineInput: string;
+  modalError: string | null;
+  globalError: string | null;
+  infoBanner: string | null;
+
+  logsContent: string;
+  copiedIp: boolean;
+  uninstallKeepData: boolean;
+
+  launcherUpdate: Update | null;
+  launcherUpdating: boolean;
+  launcherUpdateMsg: string | null;
+}
+
+const state: UiState = {
+  info: null,
+  settings: {
+    language: "es",
+    memoryMb: 6144,
+    alphaChannel: false,
+    activeAccount: null,
+    selectedPackId: null,
+    packOverrides: {},
+  },
+  catalog: null,
+  accounts: { accounts: [], activeAccountId: null },
+  snapshots: {},
+  downloadProgress: {},
+  verifyProgress: {},
+  launchProgress: {},
+  runningPackId: null,
+
+  view: "explore",
+  selectedPackId: null,
+  detailTab: "overview",
+  searchQuery: "",
+  activeFilter: "all",
+
+  modal: null,
+  msLoginBusy: false,
+  offlineInput: "",
+  modalError: null,
+  globalError: null,
+  infoBanner: null,
+
+  logsContent: "",
+  copiedIp: false,
+  uninstallKeepData: true,
+
+  launcherUpdate: null,
+  launcherUpdating: false,
+  launcherUpdateMsg: null,
+};
+
+function esc(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function formatRam(mb: number): string {
+  return `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB (${mb} MB)`;
+}
+
+function errMsg(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object" && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}
+
+function monogram(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase() || "RZ";
+}
+
+function activeAccount() {
+  return (
+    state.accounts.accounts.find((a) => a.id === state.accounts.activeAccountId) ?? null
+  );
+}
+
+function selectedPack(): CatalogPack | null {
+  if (!state.catalog || !state.selectedPackId) return null;
+  return state.catalog.packs.find((p) => p.id === state.selectedPackId) ?? null;
+}
+
+function isInstalled(packId: string): boolean {
+  const snap = state.snapshots[packId];
+  if (snap) return snap.isInstalled;
+  return state.catalog?.installedPackIds.includes(packId) ?? false;
+}
+
+function effectiveRam(packId: string): number {
+  return state.settings.packOverrides[packId]?.memoryMb ?? state.settings.memoryMb;
+}
+
+function effectiveAlpha(packId: string): boolean {
+  return state.settings.packOverrides[packId]?.alphaChannel ?? state.settings.alphaChannel;
+}
+
+async function refreshCatalogAndPacks() {
+  try {
+    const cat = await ipc.catalogRefresh();
+    state.catalog = cat;
+    state.globalError = null;
+    for (const pack of cat.packs) {
+      try {
+        state.snapshots[pack.id] = await ipc.packStatus(pack.id);
+      } catch {
+        // Ignore individual status failure
+      }
+    }
+    render();
+    // Background check for active packs
+    for (const pack of cat.packs) {
+      if (pack.status === "active") {
+        void checkPack(pack.id, true);
+      }
+    }
+  } catch (err) {
+    state.globalError = errMsg(err);
+    render();
+  }
+}
+
+async function checkPack(packId: string, silent = false) {
+  const pack = state.catalog?.packs.find((p) => p.id === packId);
+  if (!pack || pack.status === "coming_soon") return;
+  if (!silent) {
+    state.globalError = null;
+  }
+  try {
+    const snap = await ipc.packCheck(packId);
+    state.snapshots[packId] = snap;
+  } catch (err) {
+    if (!silent) state.globalError = errMsg(err);
+  }
+  render();
+}
+
+async function openPackView(packId: string) {
+  state.view = "pack";
+  state.selectedPackId = packId;
+  state.detailTab = "overview";
+  state.copiedIp = false;
+  state.settings.selectedPackId = packId;
+  void ipc.saveSettings(state.settings).catch(() => {});
+  render();
+
+  const pack = selectedPack();
+  if (pack && pack.status === "active") {
+    const snap = state.snapshots[packId];
+    if (!snap || snap.state === "idle" || snap.state === "failed") {
+      await checkPack(packId, true);
+    }
+  }
+}
+
+async function handlePrimaryAction(pack: CatalogPack) {
+  const snap = state.snapshots[pack.id];
+  if (pack.status === "coming_soon") return;
+
+  if (snap?.state === "installing" || snap?.state === "verifying") {
+    await ipc.packCancel(pack.id);
+    return;
+  }
+
+  if (state.runningPackId === pack.id) return;
+
+  if (!snap || snap.state === "idle" || snap.state === "failed") {
+    if (snap?.canPlayOffline && snap.isInstalled && snap.state === "failed") {
+      await handleLaunch(pack);
+      return;
+    }
+    await checkPack(pack.id);
+    const refreshed = state.snapshots[pack.id];
+    if (refreshed && (refreshed.state === "download" || refreshed.state === "update")) {
+      await handleInstall(pack.id);
+    }
+    return;
+  }
+
+  if (snap.state === "download" || snap.state === "update") {
+    await handleInstall(pack.id);
+    return;
+  }
+
+  if (snap.state === "ready") {
+    await handleLaunch(pack);
+  }
+}
+
+async function handleInstall(packId: string) {
+  state.globalError = null;
+  state.infoBanner = null;
+  try {
+    const snap = await ipc.packInstall(packId);
+    state.snapshots[packId] = snap;
+    state.downloadProgress[packId] = null;
+    if (state.catalog && !state.catalog.installedPackIds.includes(packId)) {
+      state.catalog.installedPackIds.push(packId);
+    }
+  } catch (err) {
+    state.downloadProgress[packId] = null;
+    state.globalError = errMsg(err);
+    try {
+      state.snapshots[packId] = await ipc.packStatus(packId);
+    } catch {
+      // ignore
+    }
+  }
+  render();
+}
+
+async function handleVerify(packId: string) {
+  state.globalError = null;
+  state.infoBanner = null;
+  const s = t(state.settings.language);
+  try {
+    const outcome = await ipc.packVerify(packId);
+    state.snapshots[packId] = outcome.snapshot;
+    state.verifyProgress[packId] = null;
+    state.infoBanner = outcome.mismatches === 0 ? s.verifyOk : `${s.verifyFound} (${outcome.mismatches})`;
+  } catch (err) {
+    state.verifyProgress[packId] = null;
+    state.globalError = errMsg(err);
+  }
+  render();
+}
+
+async function handleLaunch(pack: CatalogPack) {
+  if (!activeAccount()) {
+    state.modal = "accounts";
+    state.modalError = null;
+    render();
+    return;
+  }
+  state.globalError = null;
+  state.infoBanner = null;
+  state.runningPackId = pack.id;
+  render();
+  try {
+    await ipc.launchGame(pack.id);
+    try {
+      await getCurrentWindow().minimize();
+    } catch {
+      // ignore minimize errors
+    }
+  } catch (err) {
+    state.runningPackId = null;
+    state.launchProgress[pack.id] = null;
+    state.globalError = errMsg(err);
+    render();
+  }
+}
+
+async function handleUninstall(packId: string) {
+  state.globalError = null;
+  try {
+    const snap = await ipc.packUninstall(packId, state.uninstallKeepData);
+    state.snapshots[packId] = snap;
+    if (state.catalog) {
+      state.catalog.installedPackIds = state.catalog.installedPackIds.filter(
+        (id) => id !== packId
+      );
+    }
+    state.modal = null;
+  } catch (err) {
+    state.modalError = errMsg(err);
+  }
+  render();
+}
+
+async function checkSelfUpdate(manual = false) {
+  const s = t(state.settings.language);
+  try {
+    const update = await checkLauncherUpdate();
+    state.launcherUpdate = update;
+    if (manual) {
+      state.launcherUpdateMsg = update
+        ? `${s.launcherUpdateReady}: v${update.version}`
+        : s.launcherUpToDate;
+    }
+  } catch {
+    if (manual) {
+      state.launcherUpdateMsg = s.launcherUpToDate;
+    }
+  }
+  render();
+}
+
+async function installSelfUpdate() {
+  if (!state.launcherUpdate || state.launcherUpdating) return;
+  state.launcherUpdating = true;
+  render();
+  try {
+    await state.launcherUpdate.downloadAndInstall();
+    await relaunch();
+  } catch (err) {
+    state.launcherUpdating = false;
+    state.globalError = errMsg(err);
+    render();
+  }
+}
+
+/* ==================== RENDERING ==================== */
+
+function renderRail(): string {
+  const s = t(state.settings.language);
+  const packs = state.catalog?.packs ?? [];
+  const packIcons = packs
+    .map((pack) => {
+      const snap = state.snapshots[pack.id];
+      const installed = isInstalled(pack.id);
+      const needsUpdate = snap?.state === "update";
+      const isSelected = state.view === "pack" && state.selectedPackId === pack.id;
+      const dot = needsUpdate
+        ? `<span class="rail-dot update"></span>`
+        : installed
+          ? `<span class="rail-dot installed"></span>`
+          : "";
+      const iconHtml = pack.iconUrl
+        ? `<img class="rail-pack-img" src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+        : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
+      return `
+        <button class="rail-btn ${isSelected ? "active" : ""}" data-open-pack="${esc(pack.id)}" title="${esc(pack.name)}">
+          ${iconHtml}
+          ${dot}
+        </button>
+      `;
+    })
+    .join("");
+
+  return `
+    <aside class="rail">
+      <button class="rail-logo" data-nav="home" title="RaidZone · Inicio">
+        <img src="${logoUrl}" alt="RaidZone" />
+      </button>
+      <button class="rail-btn ${state.view === "explore" ? "active" : ""}" data-nav="explore" title="${esc(s.explore)}">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+        </svg>
+      </button>
+      <div class="rail-divider"></div>
+      <div class="rail-packs">${packIcons}</div>
+      <div class="rail-divider"></div>
+      <div class="rail-bottom">
+        <button class="rail-btn discord" data-action="discord" title="${esc(s.discordTooltip)}">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028z"/>
+          </svg>
+        </button>
+        <button class="rail-btn" data-open-modal="accounts" title="${esc(s.accounts)}">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+        </button>
+        <button class="rail-btn" data-open-modal="settings" title="${esc(s.settings)}">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </aside>
+  `;
+}
+
+function renderTopbar(): string {
+  const s = t(state.settings.language);
+  const acct = activeAccount();
+  const pack = selectedPack();
+  const crumb = state.view === "pack" && pack ? pack.name : s.explore;
+  const updatePill = state.launcherUpdate
+    ? `<button class="pill-btn update-pill" data-action="self-update" ${state.launcherUpdating ? "disabled" : ""}>
+         ${state.launcherUpdating ? esc(s.launcherUpdating) : `↑ v${esc(state.launcherUpdate.version)}`}
+       </button>`
+    : "";
+
+  return `
+    <header class="topbar" data-tauri-drag-region>
+      <div class="topbar-left" data-tauri-drag-region>
+        <div class="topbar-brand" data-tauri-drag-region>RAID<span>ZONE</span></div>
+        <span class="topbar-sep">/</span>
+        <div class="topbar-crumb" data-tauri-drag-region>${esc(crumb)}</div>
+      </div>
+      <div class="topbar-right">
+        ${updatePill}
+        <button class="pill-btn" data-action="refresh-catalog" title="${esc(s.refreshCatalog)}">↻</button>
+        <button class="pill-btn" data-open-modal="accounts">
+          <span class="acct-dot ${acct ? acct.kind : ""}"></span>
+          <span>${acct ? esc(acct.username) : esc(s.noAccount)}</span>
+        </button>
+        <div class="win-controls">
+          <button class="win-btn" data-win="min" title="Minimize">─</button>
+          <button class="win-btn" data-win="max" title="Maximize">□</button>
+          <button class="win-btn close" data-win="close" title="Close">✕</button>
+        </div>
+      </div>
+    </header>
+  `;
+}
+
+function renderNotices(): string {
+  const bars: string[] = [];
+  if (state.globalError) {
+    bars.push(`
+      <div class="notice-bar error">
+        <span>${esc(state.globalError)}</span>
+        <button class="btn btn-sm" data-action="clear-error">✕</button>
+      </div>
+    `);
+  }
+  if (state.infoBanner) {
+    bars.push(`
+      <div class="notice-bar">
+        <span>${esc(state.infoBanner)}</span>
+        <button class="btn btn-sm" data-action="clear-info">✕</button>
+      </div>
+    `);
+  }
+  if (state.catalog?.warning) {
+    bars.push(`
+      <div class="notice-bar">
+        <span>${esc(state.catalog.warning)}</span>
+      </div>
+    `);
+  }
+  return bars.join("");
+}
+
+function packBadge(pack: CatalogPack): { cls: string; label: string } {
+  const s = t(state.settings.language);
+  const snap = state.snapshots[pack.id];
+  if (pack.status === "coming_soon") return { cls: "coming_soon", label: s.statusComingSoon };
+  if (pack.status === "archived") return { cls: "", label: s.statusArchived };
+  if (snap?.state === "update") return { cls: "update", label: s.statusUpdate };
+  if (isInstalled(pack.id)) return { cls: "installed", label: s.statusInstalled };
+  return { cls: "", label: s.statusActive };
+}
+
+function renderExplore(): string {
+  const s = t(state.settings.language);
+  const packs = state.catalog?.packs ?? [];
+  const featured = packs.find((p) => p.featured) ?? packs[0] ?? null;
+
+  const allTags = Array.from(new Set(packs.flatMap((p) => p.tags))).slice(0, 6);
+  const q = state.searchQuery.trim().toLowerCase();
+
+  const filtered = packs.filter((pack) => {
+    if (state.activeFilter === "installed" && !isInstalled(pack.id)) return false;
+    if (
+      state.activeFilter !== "all" &&
+      state.activeFilter !== "installed" &&
+      !pack.tags.includes(state.activeFilter)
+    ) {
+      return false;
+    }
+    if (!q) return true;
+    const hay = `${pack.name} ${pack.tagline} ${pack.minecraft} ${pack.loader} ${pack.tags.join(" ")}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  const heroHtml = featured
+    ? `
+      <section class="featured-hero">
+        ${featured.bannerUrl ? `<img class="featured-hero-img" src="${esc(featured.bannerUrl)}" alt="" />` : ""}
+        <div class="featured-hero-overlay"></div>
+        <div class="featured-hero-body">
+          <span class="featured-tag">${esc(s.featuredBadge)} · MC ${esc(featured.minecraft)}</span>
+          <h2>${esc(featured.name)}</h2>
+          <p>${esc(featured.tagline)}</p>
+          <div class="featured-actions">
+            <button class="btn btn-primary" data-open-pack="${esc(featured.id)}">${esc(s.viewPack)}</button>
+            <span class="spec-val">${esc(featured.loader)}</span>
+          </div>
+        </div>
+      </section>
+    `
+    : "";
+
+  const chipsHtml = [
+    `<button class="chip ${state.activeFilter === "all" ? "active" : ""}" data-filter="all">${esc(s.filterAll)}</button>`,
+    `<button class="chip ${state.activeFilter === "installed" ? "active" : ""}" data-filter="installed">${esc(s.filterInstalled)}</button>`,
+    ...allTags.map(
+      (tag) =>
+        `<button class="chip ${state.activeFilter === tag ? "active" : ""}" data-filter="${esc(tag)}">${esc(tag)}</button>`
+    ),
+  ].join("");
+
+  const cardsHtml =
+    filtered.length === 0
+      ? `<div class="empty-state">${esc(s.noPacksMatch)}</div>`
+      : `<div class="pack-grid">${filtered
+          .map((pack) => {
+            const badge = packBadge(pack);
+            const banner = pack.bannerUrl
+              ? `<img src="${esc(pack.bannerUrl)}" alt="" />`
+              : `<div class="pack-card-banner-fallback"><img src="${logoUrl}" alt="" /></div>`;
+            const icon = pack.iconUrl
+              ? `<img src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+              : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
+            const tags = pack.tags
+              .slice(0, 3)
+              .map((tg) => `<span class="tag-pill">${esc(tg)}</span>`)
+              .join("");
+            return `
+              <button class="pack-card" data-open-pack="${esc(pack.id)}">
+                <div class="pack-card-banner">
+                  ${banner}
+                  <span class="pack-card-badge ${badge.cls}">${esc(badge.label)}</span>
+                </div>
+                <div class="pack-card-body">
+                  <div class="pack-card-head">
+                    <div class="pack-icon-box">${icon}</div>
+                    <div>
+                      <h3 class="pack-card-title">${esc(pack.name)}</h3>
+                      <div class="pack-card-meta">MC ${esc(pack.minecraft)} · ${esc(pack.loader)}</div>
+                    </div>
+                  </div>
+                  <p class="pack-card-tagline">${esc(pack.tagline)}</p>
+                  <div class="tag-row">${tags}</div>
+                </div>
+              </button>
+            `;
+          })
+          .join("")}</div>`;
+
+  return `
+    <div class="explore-wrap">
+      <div class="explore-header">
+        <div>
+          <h1>${esc(s.explore)}</h1>
+          <p>${esc(s.exploreSubtitle)}</p>
+        </div>
+      </div>
+      ${heroHtml}
+      <div class="toolbar">
+        <input
+          id="explore-search"
+          class="search-input"
+          type="text"
+          placeholder="${esc(s.searchPlaceholder)}"
+          value="${esc(state.searchQuery)}"
+        />
+        <div class="filter-chips">${chipsHtml}</div>
+      </div>
+      ${cardsHtml}
+    </div>
+  `;
+}
+
+function renderPackDetail(pack: CatalogPack): string {
+  const s = t(state.settings.language);
+  const snap = state.snapshots[pack.id];
+  const installed = isInstalled(pack.id);
+  const icon = pack.iconUrl
+    ? `<img src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+    : `<span class="rail-pack-monogram" style="font-size:22px">${esc(monogram(pack.name))}</span>`;
+
+  let tabContent = "";
+  if (state.detailTab === "overview") {
+    const tagsHtml = pack.tags
+      .map((tg) => `<span class="tag-pill">${esc(tg)}</span>`)
+      .join("");
+    const serverRow = pack.serverAddress
+      ? `
+        <div class="spec-row">
+          <span class="spec-label">${esc(s.serverIp)}</span>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="spec-val">${esc(pack.serverAddress)}</span>
+            <button class="btn btn-sm" data-copy-ip="${esc(pack.serverAddress)}">
+              ${state.copiedIp ? esc(s.copied) : esc(s.copyIp)}
+            </button>
+          </div>
+        </div>
+      `
+      : "";
+    tabContent = `
+      <div class="overview-grid">
+        <div class="panel">
+          <h3>${esc(s.aboutPack)}</h3>
+          <p class="pack-description">${esc(pack.description)}</p>
+          <div class="tag-row" style="margin-top:16px">${tagsHtml}</div>
+        </div>
+        <div class="panel">
+          <h3>${esc(s.technicalInfo)}</h3>
+          <div class="spec-list">
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.minecraftLabel)}</span>
+              <span class="spec-val">${esc(pack.minecraft)}</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.loaderLabel)}</span>
+              <span class="spec-val">${esc(pack.loader)}</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.ramRecommended)}</span>
+              <span class="spec-val">${esc(formatRam(pack.recommendedRamMb))}</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.installedVersion)}</span>
+              <span class="spec-val">${snap?.installedVersion ? `v${esc(snap.installedVersion)}` : esc(s.notInstalled)}</span>
+            </div>
+            ${serverRow}
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (state.detailTab === "changelog") {
+    tabContent =
+      pack.changelog.length === 0
+        ? `<div class="empty-state">${esc(s.noChangelog)}</div>`
+        : `<div class="changelog-list">${pack.changelog
+            .map(
+              (entry) => `
+              <article class="changelog-card">
+                <div class="changelog-head">
+                  <span class="changelog-ver">v${esc(entry.version)}</span>
+                  <span class="changelog-title">${esc(entry.title)}</span>
+                  <span class="changelog-date">${esc(entry.date)}</span>
+                </div>
+                <ul class="changelog-items">
+                  ${entry.changes.map((c) => `<li>${esc(c)}</li>`).join("")}
+                </ul>
+              </article>
+            `
+            )
+            .join("")}</div>`;
+  } else {
+    const ov = state.settings.packOverrides[pack.id];
+    const hasCustomRam = ov?.memoryMb != null;
+    const ramVal = effectiveRam(pack.id);
+    const minRam = state.info?.minMemoryMb ?? 2048;
+    const maxRam = state.info?.maxMemoryMb ?? 16384;
+    const alphaOn = effectiveAlpha(pack.id);
+
+    tabContent = `
+      <div class="options-grid">
+        <div class="panel">
+          <h3>${esc(s.packRamOverride)}</h3>
+          <div class="field">
+            <label class="checkbox-row">
+              <input type="checkbox" id="pack-ram-global" ${!hasCustomRam ? "checked" : ""} />
+              <span>${esc(s.packRamUseGlobal)} (${esc(formatRam(state.settings.memoryMb))})</span>
+            </label>
+          </div>
+          <div class="field">
+            <div class="field-row">
+              <label for="pack-ram-slider">RAM</label>
+              <span class="spec-val">${esc(formatRam(ramVal))}</span>
+            </div>
+            <input
+              id="pack-ram-slider"
+              class="range-input"
+              type="range"
+              min="${minRam}"
+              max="${maxRam}"
+              step="256"
+              value="${ramVal}"
+              ${!hasCustomRam ? "disabled" : ""}
+            />
+          </div>
+          ${
+            pack.alphaManifestUrl
+              ? `
+            <div class="field" style="margin-top:18px">
+              <label class="checkbox-row">
+                <input type="checkbox" id="pack-alpha-toggle" ${alphaOn ? "checked" : ""} />
+                <span>${esc(s.packAlphaChannel)}</span>
+              </label>
+              <span class="field-hint">${esc(s.packAlphaDesc)}</span>
+            </div>
+          `
+              : ""
+          }
+        </div>
+        <div class="panel">
+          <h3>${esc(s.packActionsTitle)}</h3>
+          <div class="action-stack">
+            <button class="btn" data-pack-action="verify" ${!installed || pack.status === "coming_soon" ? "disabled" : ""}>
+              ${esc(s.verifyFiles)}
+            </button>
+            <button class="btn" data-pack-action="open-dir" ${!installed ? "disabled" : ""}>
+              ${esc(s.openFolder)}
+            </button>
+            <button class="btn" data-pack-action="view-logs" ${!installed ? "disabled" : ""}>
+              ${esc(s.viewLogs)}
+            </button>
+            <button class="btn btn-danger" data-pack-action="uninstall" ${!installed ? "disabled" : ""}>
+              ${esc(s.uninstallPack)}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <section class="detail-hero">
+      ${pack.bannerUrl ? `<img class="detail-hero-img" src="${esc(pack.bannerUrl)}" alt="" />` : ""}
+      <div class="detail-hero-overlay"></div>
+      <div class="detail-hero-content">
+        <div class="pack-icon-box lg">${icon}</div>
+        <div class="detail-title-col">
+          <h1>${esc(pack.name)}</h1>
+          <p class="detail-tagline">${esc(pack.tagline)}</p>
+        </div>
+      </div>
+    </section>
+    <nav class="detail-tabs">
+      <button class="tab-btn ${state.detailTab === "overview" ? "active" : ""}" data-tab="overview">${esc(s.tabOverview)}</button>
+      <button class="tab-btn ${state.detailTab === "changelog" ? "active" : ""}" data-tab="changelog">${esc(s.tabChangelog)}</button>
+      <button class="tab-btn ${state.detailTab === "options" ? "active" : ""}" data-tab="options">${esc(s.tabOptions)}</button>
+    </nav>
+    <div class="detail-body">${tabContent}</div>
+  `;
+}
+
+function renderActionBar(pack: CatalogPack): string {
+  const s = t(state.settings.language);
+  const snap = state.snapshots[pack.id];
+  const dl = state.downloadProgress[pack.id];
+  const ver = state.verifyProgress[pack.id];
+  const launch = state.launchProgress[pack.id];
+  const isRunning = state.runningPackId === pack.id;
+
+  let statusText = snap?.installedVersion
+    ? `${s.installedVersion}: v${snap.installedVersion}`
+    : s.notInstalled;
+  let metaText = pack.latestVersion ? `Última: v${pack.latestVersion}` : "";
+  let percent = 0;
+  let showBar = false;
+  let btnLabel = s.btnInstall;
+  let btnDisabled = false;
+  let btnClass = "btn btn-primary btn-play";
+
+  if (pack.status === "coming_soon") {
+    statusText = s.statusComingSoon;
+    btnLabel = s.btnComingSoon;
+    btnDisabled = true;
+    btnClass = "btn btn-play";
+  } else if (isRunning) {
+    statusText = launch?.detail || s.btnPlaying;
+    percent = launch?.percent ?? 100;
+    showBar = true;
+    btnLabel = s.btnPlaying;
+    btnDisabled = true;
+  } else if (snap?.state === "installing") {
+    showBar = true;
+    percent =
+      dl && dl.totalBytes > 0
+        ? Math.min(100, Math.round((dl.completedBytes * 100) / dl.totalBytes))
+        : 0;
+    statusText = dl
+      ? `${dl.completedFiles}/${dl.totalFiles} archivos · ${formatBytes(dl.completedBytes)} / ${formatBytes(dl.totalBytes)}`
+      : `${s.btnInstall}...`;
+    metaText = dl && dl.speedBps > 0 ? `${formatBytes(dl.speedBps)}/s` : `${percent}%`;
+    btnLabel = s.btnCancel;
+    btnClass = "btn btn-danger btn-play";
+  } else if (snap?.state === "verifying") {
+    showBar = true;
+    percent = ver?.percent ?? 0;
+    statusText = ver
+      ? `SHA-256: ${ver.checkedFiles}/${ver.totalFiles}`
+      : s.verifyFiles;
+    metaText = `${percent}%`;
+    btnLabel = s.btnCancel;
+    btnClass = "btn btn-danger btn-play";
+  } else if (snap?.state === "checking") {
+    statusText = s.btnChecking;
+    btnLabel = s.btnChecking;
+    btnDisabled = true;
+  } else if (snap?.state === "ready") {
+    statusText = `${s.installedVersion}: v${snap.installedVersion ?? snap.remoteVersion ?? ""}`;
+    metaText = `${pack.minecraft} · ${pack.loader}`;
+    btnLabel = s.btnPlay;
+  } else if (snap?.state === "update") {
+    statusText = `Actualización disponible: v${snap.remoteVersion ?? ""} (${snap.pendingFiles} archivos · ${formatBytes(snap.pendingBytes)})`;
+    btnLabel = s.btnUpdate;
+  } else if (snap?.state === "download") {
+    statusText = `Listo para instalar: v${snap.remoteVersion ?? ""} (${snap.pendingFiles} archivos · ${formatBytes(snap.pendingBytes)})`;
+    btnLabel = s.btnInstall;
+  } else if (snap?.state === "failed") {
+    statusText = snap.error || "Error consultando el servidor.";
+    btnLabel = snap.canPlayOffline && snap.isInstalled ? s.btnPlay : s.btnRetry;
+  }
+
+  return `
+    <footer class="action-bar">
+      <div class="action-status">
+        <div class="action-status-top">
+          <span class="action-status-text">${esc(statusText)}</span>
+          <span class="action-status-meta">${esc(metaText)}</span>
+        </div>
+        ${
+          showBar
+            ? `<div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>`
+            : ""
+        }
+      </div>
+      <div class="action-buttons">
+        <button class="${btnClass}" data-action="primary" ${btnDisabled ? "disabled" : ""}>
+          ${esc(btnLabel)}
+        </button>
+      </div>
+    </footer>
+  `;
+}
+
+function renderModal(): string {
+  if (!state.modal) return "";
+  const s = t(state.settings.language);
+  const modalErr = state.modalError
+    ? `<div class="notice-bar error" style="border-radius:10px">${esc(state.modalError)}</div>`
+    : "";
+
+  if (state.modal === "accounts") {
+    const list =
+      state.accounts.accounts.length === 0
+        ? `<div class="empty-state">${esc(s.accountEmpty)}</div>`
+        : `<div class="acct-list">${state.accounts.accounts
+            .map((a) => {
+              const isAct = a.id === state.accounts.activeAccountId;
+              return `
+                <div class="acct-row ${isAct ? "active" : ""}">
+                  <div class="acct-info">
+                    <span class="acct-name">${esc(a.username)}</span>
+                    <span class="acct-kind">${a.kind === "microsoft" ? "Microsoft" : "Offline"}</span>
+                  </div>
+                  <div style="display:flex;gap:6px">
+                    ${
+                      isAct
+                        ? `<span class="tag-pill" style="border-color:var(--crimson);color:#fda4af">${esc(s.accountActive)}</span>`
+                        : `<button class="btn btn-sm" data-acct-select="${esc(a.id)}">${esc(s.accountSelect)}</button>`
+                    }
+                    <button class="btn btn-sm btn-danger" data-acct-remove="${esc(a.id)}">${esc(s.accountRemove)}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}</div>`;
+
+    return `
+      <div class="modal-backdrop" data-close-modal>
+        <div class="modal" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h2>${esc(s.accountsTitle)}</h2>
+            <button class="win-btn" data-close-modal>✕</button>
+          </div>
+          <div class="modal-body">
+            <p class="field-hint" style="margin:0">${esc(s.accountsSubtitle)}</p>
+            ${modalErr}
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-primary" style="flex:1" data-action="ms-login" ${state.msLoginBusy ? "disabled" : ""}>
+                ${state.msLoginBusy ? esc(s.loginMicrosoftBusy) : esc(s.loginMicrosoft)}
+              </button>
+              ${
+                state.msLoginBusy
+                  ? `<button class="btn btn-danger" data-action="ms-cancel">${esc(s.btnCancel)}</button>`
+                  : ""
+              }
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>${esc(s.offlineHeading)}</label>
+              <form id="offline-form" class="inline-form">
+                <input
+                  id="offline-username"
+                  type="text"
+                  maxlength="16"
+                  placeholder="${esc(s.offlinePlaceholder)}"
+                  value="${esc(state.offlineInput)}"
+                />
+                <button class="btn" type="submit">${esc(s.offlineAdd)}</button>
+              </form>
+            </div>
+            ${list}
+          </div>
+          <div class="modal-footer">
+            <button class="btn" data-close-modal>${esc(s.close)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.modal === "settings") {
+    const minRam = state.info?.minMemoryMb ?? 2048;
+    const maxRam = state.info?.maxMemoryMb ?? 16384;
+    return `
+      <div class="modal-backdrop" data-close-modal>
+        <div class="modal" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h2>${esc(s.settingsTitle)}</h2>
+            <button class="win-btn" data-close-modal>✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="field">
+              <label for="set-lang">${esc(s.languageLabel)}</label>
+              <select id="set-lang" class="search-input" style="max-width:none">
+                <option value="es" ${state.settings.language === "es" ? "selected" : ""}>Español</option>
+                <option value="en" ${state.settings.language === "en" ? "selected" : ""}>English</option>
+              </select>
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="set-ram">${esc(s.globalRamLabel)}</label>
+                <span class="spec-val">${esc(formatRam(state.settings.memoryMb))}</span>
+              </div>
+              <input
+                id="set-ram"
+                class="range-input"
+                type="range"
+                min="${minRam}"
+                max="${maxRam}"
+                step="256"
+                value="${state.settings.memoryMb}"
+              />
+            </div>
+            <div class="field">
+              <label class="checkbox-row">
+                <input type="checkbox" id="set-alpha" ${state.settings.alphaChannel ? "checked" : ""} />
+                <span>${esc(s.globalAlphaLabel)}</span>
+              </label>
+              <span class="field-hint">${esc(s.globalAlphaDesc)}</span>
+            </div>
+            <div class="spec-list">
+              <div class="spec-row">
+                <span class="spec-label">${esc(s.launcherVersionLabel)}</span>
+                <span class="spec-val">v${esc(state.info?.version ?? "1.0.0")}</span>
+              </div>
+              <div class="spec-row">
+                <span class="spec-label">${esc(s.dataDirLabel)}</span>
+                <span class="spec-val" style="font-size:11px;word-break:break-all">${esc(state.info?.dataDir ?? "")}</span>
+              </div>
+            </div>
+            <div class="field-row">
+              <button class="btn btn-sm" data-action="check-self-update">${esc(s.checkLauncherUpdate)}</button>
+              <span class="field-hint">${esc(state.launcherUpdateMsg ?? "")}</span>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-primary" data-close-modal>${esc(s.close)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.modal === "logs") {
+    return `
+      <div class="modal-backdrop" data-close-modal>
+        <div class="modal wide" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h2>${esc(s.logsTitle)}</h2>
+            <button class="win-btn" data-close-modal>✕</button>
+          </div>
+          <div class="modal-body">
+            <pre class="log-pre">${esc(state.logsContent)}</pre>
+          </div>
+          <div class="modal-footer">
+            <button class="btn" data-action="open-logs-dir">${esc(s.openLogsFolder)}</button>
+            <button class="btn" data-action="copy-logs">${esc(s.copyLogs)}</button>
+            <button class="btn btn-primary" data-close-modal>${esc(s.close)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.modal === "uninstall") {
+    const pack = selectedPack();
+    return `
+      <div class="modal-backdrop" data-close-modal>
+        <div class="modal" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h2>${esc(s.uninstallConfirmTitle)}</h2>
+            <button class="win-btn" data-close-modal>✕</button>
+          </div>
+          <div class="modal-body">
+            ${modalErr}
+            <p style="margin:0;color:#cbd5e1">${esc(pack?.name ?? "")} — ${esc(s.uninstallConfirmDesc)}</p>
+            <label class="checkbox-row">
+              <input type="checkbox" id="uninstall-keep" ${state.uninstallKeepData ? "checked" : ""} />
+              <span>${esc(s.uninstallKeepData)}</span>
+            </label>
+          </div>
+          <div class="modal-footer">
+            <button class="btn" data-close-modal>${esc(s.btnCancel)}</button>
+            <button class="btn btn-danger" data-action="confirm-uninstall">${esc(s.uninstallAction)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return "";
+}
+
+function render() {
+  const root = document.getElementById("app");
+  if (!root) return;
+
+  const pack = selectedPack();
+  const mainHtml =
+    state.view === "pack" && pack ? renderPackDetail(pack) : renderExplore();
+  const footerHtml = state.view === "pack" && pack ? renderActionBar(pack) : "";
+
+  root.innerHTML = `
+    <div class="shell">
+      ${renderRail()}
+      <div class="workspace">
+        ${renderTopbar()}
+        ${renderNotices()}
+        <main class="content">${mainHtml}</main>
+        ${footerHtml}
+      </div>
+    </div>
+    ${renderModal()}
+  `;
+
+  bindEvents(root);
+}
+
+function bindEvents(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("[data-nav='home']").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.view = "explore";
+      state.searchQuery = "";
+      state.activeFilter = "all";
+      render();
+      document.querySelector(".content")?.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-nav='explore']").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.view = "explore";
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-open-pack]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const id = el.dataset.openPack;
+      if (id) void openPackView(id);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const tab = el.dataset.tab as DetailTab | undefined;
+      if (tab) {
+        state.detailTab = tab;
+        render();
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-filter]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.activeFilter = el.dataset.filter ?? "all";
+      render();
+    });
+  });
+
+  const search = root.querySelector<HTMLInputElement>("#explore-search");
+  if (search) {
+    search.addEventListener("input", () => {
+      state.searchQuery = search.value;
+      const pos = search.selectionStart ?? search.value.length;
+      render();
+      const next = document.getElementById("explore-search") as HTMLInputElement | null;
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  root.querySelectorAll<HTMLElement>("[data-open-modal]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.modal = (el.dataset.openModal as ModalKind) ?? null;
+      state.modalError = null;
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-close-modal]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target === el || el.tagName === "BUTTON") {
+        state.modal = null;
+        state.modalError = null;
+        render();
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-win]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const win = getCurrentWindow();
+      const act = el.dataset.win;
+      if (act === "min") await win.minimize();
+      if (act === "max") await win.toggleMaximize();
+      if (act === "close") await win.close();
+    });
+  });
+
+  root.querySelector("[data-action='discord']")?.addEventListener("click", () => {
+    const url = state.info?.discordUrl ?? "https://discord.gg/uDSpwdBfnt";
+    void openUrl(url);
+  });
+
+  root.querySelector("[data-action='refresh-catalog']")?.addEventListener("click", () => {
+    void refreshCatalogAndPacks();
+  });
+
+  root.querySelector("[data-action='clear-error']")?.addEventListener("click", () => {
+    state.globalError = null;
+    render();
+  });
+
+  root.querySelector("[data-action='clear-info']")?.addEventListener("click", () => {
+    state.infoBanner = null;
+    render();
+  });
+
+  root.querySelector("[data-action='self-update']")?.addEventListener("click", () => {
+    void installSelfUpdate();
+  });
+
+  root.querySelector("[data-action='check-self-update']")?.addEventListener("click", () => {
+    void checkSelfUpdate(true);
+  });
+
+  root.querySelector("[data-action='primary']")?.addEventListener("click", () => {
+    const pack = selectedPack();
+    if (pack) void handlePrimaryAction(pack);
+  });
+
+  root.querySelector<HTMLElement>("[data-copy-ip]")?.addEventListener("click", async (e) => {
+    const ip = (e.currentTarget as HTMLElement).dataset.copyIp;
+    if (!ip) return;
+    try {
+      await navigator.clipboard.writeText(ip);
+      state.copiedIp = true;
+      render();
+      setTimeout(() => {
+        state.copiedIp = false;
+        render();
+      }, 1800);
+    } catch {
+      // ignore
+    }
+  });
+
+  // Pack-level actions
+  const pack = selectedPack();
+  if (pack) {
+    root.querySelector("[data-pack-action='verify']")?.addEventListener("click", () => {
+      void handleVerify(pack.id);
+    });
+    root.querySelector("[data-pack-action='open-dir']")?.addEventListener("click", () => {
+      void ipc.openGameDir(pack.id).catch((err) => {
+        state.globalError = errMsg(err);
+        render();
+      });
+    });
+    root.querySelector("[data-pack-action='view-logs']")?.addEventListener("click", async () => {
+      try {
+        state.logsContent = await ipc.readLatestLog(pack.id);
+        state.modal = "logs";
+      } catch (err) {
+        state.globalError = errMsg(err);
+      }
+      render();
+    });
+    root.querySelector("[data-pack-action='uninstall']")?.addEventListener("click", () => {
+      state.uninstallKeepData = true;
+      state.modalError = null;
+      state.modal = "uninstall";
+      render();
+    });
+
+    const ramGlobal = root.querySelector<HTMLInputElement>("#pack-ram-global");
+    ramGlobal?.addEventListener("change", async () => {
+      const ov = { ...(state.settings.packOverrides[pack.id] ?? {}) };
+      ov.memoryMb = ramGlobal.checked ? null : state.settings.memoryMb;
+      state.settings.packOverrides[pack.id] = ov;
+      state.settings = await ipc.saveSettings(state.settings);
+      render();
+    });
+
+    const ramSlider = root.querySelector<HTMLInputElement>("#pack-ram-slider");
+    ramSlider?.addEventListener("change", async () => {
+      const ov = { ...(state.settings.packOverrides[pack.id] ?? {}) };
+      ov.memoryMb = Number(ramSlider.value);
+      state.settings.packOverrides[pack.id] = ov;
+      state.settings = await ipc.saveSettings(state.settings);
+      render();
+    });
+
+    const packAlpha = root.querySelector<HTMLInputElement>("#pack-alpha-toggle");
+    packAlpha?.addEventListener("change", async () => {
+      const ov = { ...(state.settings.packOverrides[pack.id] ?? {}) };
+      ov.alphaChannel = packAlpha.checked;
+      state.settings.packOverrides[pack.id] = ov;
+      state.settings = await ipc.saveSettings(state.settings);
+      await checkPack(pack.id, true);
+      render();
+    });
+  }
+
+  // Accounts modal
+  root.querySelector("[data-action='ms-login']")?.addEventListener("click", async () => {
+    state.msLoginBusy = true;
+    state.modalError = null;
+    render();
+    try {
+      state.accounts = await ipc.accountLoginMicrosoft();
+    } catch (err) {
+      state.modalError = errMsg(err);
+    } finally {
+      state.msLoginBusy = false;
+      render();
+    }
+  });
+
+  root.querySelector("[data-action='ms-cancel']")?.addEventListener("click", () => {
+    void ipc.accountCancelLogin();
+  });
+
+  const offlineForm = root.querySelector<HTMLFormElement>("#offline-form");
+  offlineForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = root.querySelector<HTMLInputElement>("#offline-username");
+    const username = input?.value.trim() ?? "";
+    if (!username) return;
+    state.modalError = null;
+    try {
+      state.accounts = await ipc.accountAddOffline(username);
+      state.offlineInput = "";
+    } catch (err) {
+      state.modalError = errMsg(err);
+    }
+    render();
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-acct-select]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const id = el.dataset.acctSelect;
+      if (!id) return;
+      state.accounts = await ipc.accountSelect(id);
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-acct-remove]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const id = el.dataset.acctRemove;
+      if (!id) return;
+      state.accounts = await ipc.accountRemove(id);
+      render();
+    });
+  });
+
+  // Global settings modal
+  const setLang = root.querySelector<HTMLSelectElement>("#set-lang");
+  setLang?.addEventListener("change", async () => {
+    state.settings.language = setLang.value === "en" ? "en" : "es";
+    state.settings = await ipc.saveSettings(state.settings);
+    render();
+  });
+
+  const setRam = root.querySelector<HTMLInputElement>("#set-ram");
+  setRam?.addEventListener("change", async () => {
+    state.settings.memoryMb = Number(setRam.value);
+    state.settings = await ipc.saveSettings(state.settings);
+    render();
+  });
+
+  const setAlpha = root.querySelector<HTMLInputElement>("#set-alpha");
+  setAlpha?.addEventListener("change", async () => {
+    state.settings.alphaChannel = setAlpha.checked;
+    state.settings = await ipc.saveSettings(state.settings);
+    render();
+  });
+
+  // Logs & uninstall modals
+  root.querySelector("[data-action='copy-logs']")?.addEventListener("click", () => {
+    void navigator.clipboard.writeText(state.logsContent);
+  });
+
+  root.querySelector("[data-action='open-logs-dir']")?.addEventListener("click", () => {
+    if (state.selectedPackId) void ipc.openLogsDir(state.selectedPackId);
+  });
+
+  const uninstallKeep = root.querySelector<HTMLInputElement>("#uninstall-keep");
+  uninstallKeep?.addEventListener("change", () => {
+    state.uninstallKeepData = uninstallKeep.checked;
+  });
+
+  root.querySelector("[data-action='confirm-uninstall']")?.addEventListener("click", () => {
+    if (state.selectedPackId) void handleUninstall(state.selectedPackId);
+  });
+}
+
+async function bootstrap() {
+  const [info, settings, accounts] = await Promise.all([
+    ipc.appInfo(),
+    ipc.getSettings(),
+    ipc.accountsList(),
+  ]);
+  state.info = info;
+  state.settings = settings;
+  state.accounts = accounts;
+
+  await Promise.all([
+    ipc.onPackProgress((p) => {
+      state.downloadProgress[p.packId] = p;
+      render();
+    }),
+    ipc.onVerifyProgress((p) => {
+      state.verifyProgress[p.packId] = p;
+      render();
+    }),
+    ipc.onLaunchProgress((p) => {
+      state.launchProgress[p.packId] = p;
+      render();
+    }),
+    ipc.onLaunchState(async (ev) => {
+      if (ev.state === "exited" || ev.state === "failed") {
+        if (state.runningPackId === ev.packId) {
+          state.runningPackId = null;
+        }
+        state.launchProgress[ev.packId] = null;
+        if (ev.error) {
+          state.globalError = ev.error;
+        }
+        try {
+          const win = getCurrentWindow();
+          await win.unminimize();
+          await win.setFocus();
+        } catch {
+          // ignore
+        }
+        render();
+      }
+    }),
+  ]);
+
+  render();
+  await refreshCatalogAndPacks();
+  void checkSelfUpdate(false);
+}
+
+void bootstrap();

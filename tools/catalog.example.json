@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-01-01",
+  "packs": [
+    {
+      "id": "rz-survival",
+      "name": "RaidZone Survival",
+      "tagline": "Supervivencia modded competitiva con facciones, mazmorras y progresión RPG.",
+      "description": "El modpack insignia de la comunidad RaidZone. Combina combate dinámico, exploración de biomas renovados, economía de jugadores y eventos semanales.\n\n• Progresión balanceada de armas y armaduras\n• Mazmorras y jefes personalizados para jugar en equipo\n• Optimización integrada para FPS estables",
+      "iconUrl": "https://cdn.raidzone.gg/packs/rz-survival/assets/icon.png",
+      "bannerUrl": "https://cdn.raidzone.gg/packs/rz-survival/assets/banner.jpg",
+      "accentColor": "#e11d35",
+      "tags": ["RPG", "PvP", "Facciones", "NeoForge"],
+      "minecraft": "1.21.1",
+      "loader": "NeoForge 21.1",
+      "recommendedRamMb": 6144,
+      "serverAddress": "play.raidzone.gg",
+      "latestVersion": "1.0.0",
+      "status": "active",
+      "featured": true,
+      "manifestUrl": "https://cdn.raidzone.gg/packs/rz-survival/manifest.json",
+      "alphaManifestUrl": "https://cdn.raidzone.gg/packs/rz-survival/manifest-alpha.json",
+      "changelog": [
+        {
+          "version": "1.0.0",
+          "date": "2026-01-01",
+          "title": "Lanzamiento Temporada 1",
+          "changes": [
+            "Publicación inicial de RaidZone Survival.",
+            "Optimización base y configuración del servidor oficial."
+          ]
+        }
+      ]
+    }
+  ]
+}

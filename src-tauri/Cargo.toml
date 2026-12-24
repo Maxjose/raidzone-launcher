@@ -1,0 +1,45 @@
+[package]
+name = "raidzone-launcher"
+version = "1.0.0"
+description = "RaidZone Launcher: explora, descarga, actualiza e inicia los modpacks de RaidZone"
+authors = ["Maxjose"]
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[lib]
+# Desktop only: no mobile targets, so a plain rlib is enough.
+name = "raidzone_launcher_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-log = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "json"] }
+futures-util = "0.3"
+sha2 = "0.10"
+sha1 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+rand = "0.8"
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+url = "2"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true
