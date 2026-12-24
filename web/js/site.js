@@ -167,11 +167,11 @@
           var dy = a.y - b.y;
           var dist = Math.sqrt(dx * dx + dy * dy);
           if (dist < maxDist) {
-            var alpha = (1 - dist / maxDist) * 0.28;
+            var alpha = (1 - dist / maxDist) * 0.45;
             ctx.strokeStyle = (a.crimson || b.crimson)
-              ? "rgba(225, 29, 53, " + alpha.toFixed(3) + ")"
+              ? "rgba(255, 42, 68, " + alpha.toFixed(3) + ")"
               : "rgba(148, 163, 184, " + (alpha * 0.65).toFixed(3) + ")";
-            ctx.lineWidth = 1;
+            ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
