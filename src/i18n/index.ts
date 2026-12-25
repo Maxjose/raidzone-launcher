@@ -90,6 +90,7 @@ export interface Strings {
   viewBanners: string;
   viewIcons: string;
   viewList: string;
+  backToExplore: string;
 }
 
 const ES: Strings = {
@@ -182,6 +183,7 @@ const ES: Strings = {
   viewBanners: "Vista banners",
   viewIcons: "Vista íconos",
   viewList: "Vista listado",
+  backToExplore: "Volver a Explorar",
 };
 
 const EN: Strings = {
@@ -274,6 +276,7 @@ const EN: Strings = {
   viewBanners: "Banner view",
   viewIcons: "Icon view",
   viewList: "List view",
+  backToExplore: "Back to Explore",
 };
 
 export function t(lang: Language): Strings {

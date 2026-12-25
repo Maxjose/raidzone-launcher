@@ -934,6 +934,7 @@ function renderPackDetail(pack: CatalogPack): string {
     <section class="detail-hero">
       ${pack.bannerUrl ? `<img class="detail-hero-img" src="${esc(pack.bannerUrl)}" alt="" />` : ""}
       <div class="detail-hero-overlay"></div>
+      <button class="detail-back-btn" data-nav="explore">← ${esc(s.backToExplore)}</button>
       <div class="detail-hero-content">
         <div class="pack-icon-box lg">${icon}</div>
         <div class="detail-title-col">
@@ -1631,6 +1632,24 @@ function bindEvents(root: HTMLElement) {
   });
 }
 
+function navigateBack() {
+  if (state.contextMenu) {
+    state.contextMenu = null;
+    render();
+    return;
+  }
+  if (state.modal) {
+    state.modal = null;
+    state.modalError = null;
+    render();
+    return;
+  }
+  if (state.view === "pack") {
+    state.view = "explore";
+    render();
+  }
+}
+
 async function bootstrap() {
   document.addEventListener("contextmenu", (e) => {
     const target = e.target as HTMLElement | null;
@@ -1658,6 +1677,24 @@ async function bootstrap() {
     if (e.key === "Escape" && state.contextMenu) {
       state.contextMenu = null;
       render();
+      return;
+    }
+    if (e.altKey && e.key === "ArrowLeft") {
+      e.preventDefault();
+      navigateBack();
+    }
+  });
+
+  // Mouse Back side button (button === 3)
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 3) {
+      e.preventDefault();
+      navigateBack();
+    }
+  });
+  window.addEventListener("mousedown", (e) => {
+    if (e.button === 3) {
+      e.preventDefault();
     }
   });
 
