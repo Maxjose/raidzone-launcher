@@ -41,6 +41,10 @@ pub struct Settings {
     pub selected_pack_id: Option<String>,
     /// Per-modpack overrides (RAM, alpha channel).
     pub pack_overrides: HashMap<String, PackOverride>,
+    /// Ordered list of modpacks pinned/favorited at the top of the left sidebar.
+    pub pinned_packs: Vec<String>,
+    /// Installed modpacks explicitly hidden from the left sidebar.
+    pub hidden_from_rail: Vec<String>,
 }
 
 impl Default for Settings {
@@ -52,6 +56,8 @@ impl Default for Settings {
             active_account: None,
             selected_pack_id: None,
             pack_overrides: HashMap::new(),
+            pinned_packs: Vec::new(),
+            hidden_from_rail: Vec::new(),
         }
     }
 }
@@ -176,6 +182,8 @@ mod tests {
             active_account: None,
             selected_pack_id: Some("rz-survival".into()),
             pack_overrides: overrides,
+            pinned_packs: vec!["rz-survival".into()],
+            hidden_from_rail: Vec::new(),
         };
         settings.save(&path).unwrap();
         let loaded = Settings::load(&path);

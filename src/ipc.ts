@@ -15,6 +15,8 @@ export interface Settings {
   activeAccount: string | null;
   selectedPackId: string | null;
   packOverrides: Record<string, PackOverride>;
+  pinnedPacks: string[];
+  hiddenFromRail: string[];
 }
 
 export interface AppInfo {

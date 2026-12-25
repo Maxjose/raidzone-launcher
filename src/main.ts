@@ -53,6 +53,8 @@ interface UiState {
   launcherUpdate: Update | null;
   launcherUpdating: boolean;
   launcherUpdateMsg: string | null;
+
+  contextMenu: { packId: string; x: number; y: number } | null;
 }
 
 const state: UiState = {
@@ -64,6 +66,8 @@ const state: UiState = {
     activeAccount: null,
     selectedPackId: null,
     packOverrides: {},
+    pinnedPacks: [],
+    hiddenFromRail: [],
   },
   catalog: null,
   accounts: { accounts: [], activeAccountId: null },
@@ -93,6 +97,8 @@ const state: UiState = {
   launcherUpdate: null,
   launcherUpdating: false,
   launcherUpdateMsg: null,
+
+  contextMenu: null,
 };
 
 function esc(raw: string): string {
@@ -146,6 +152,80 @@ function isInstalled(packId: string): boolean {
   const snap = state.snapshots[packId];
   if (snap) return snap.isInstalled;
   return state.catalog?.installedPackIds.includes(packId) ?? false;
+}
+
+function isPinned(packId: string): boolean {
+  return (state.settings.pinnedPacks ?? []).includes(packId);
+}
+
+function isShownInRail(packId: string): boolean {
+  if (isPinned(packId)) return true;
+  if (!isInstalled(packId)) return false;
+  return !(state.settings.hiddenFromRail ?? []).includes(packId);
+}
+
+function railPacks(): CatalogPack[] {
+  const packs = state.catalog?.packs ?? [];
+  const byId = new Map(packs.map((p) => [p.id, p]));
+  const result: CatalogPack[] = [];
+  const added = new Set<string>();
+
+  for (const id of state.settings.pinnedPacks ?? []) {
+    const p = byId.get(id);
+    if (p && !added.has(id)) {
+      result.push(p);
+      added.add(id);
+    }
+  }
+  const hidden = new Set(state.settings.hiddenFromRail ?? []);
+  for (const p of packs) {
+    if (!added.has(p.id) && isInstalled(p.id) && !hidden.has(p.id)) {
+      result.push(p);
+      added.add(p.id);
+    }
+  }
+  return result;
+}
+
+async function pinPackToTop(packId: string) {
+  const pinned = (state.settings.pinnedPacks ?? []).filter((id) => id !== packId);
+  pinned.unshift(packId);
+  state.settings.pinnedPacks = pinned;
+  state.settings.hiddenFromRail = (state.settings.hiddenFromRail ?? []).filter(
+    (id) => id !== packId
+  );
+  state.contextMenu = null;
+  state.settings = await ipc.saveSettings(state.settings);
+  render();
+}
+
+async function unpinPack(packId: string) {
+  state.settings.pinnedPacks = (state.settings.pinnedPacks ?? []).filter(
+    (id) => id !== packId
+  );
+  state.contextMenu = null;
+  state.settings = await ipc.saveSettings(state.settings);
+  render();
+}
+
+async function removePackFromRail(packId: string) {
+  state.settings.pinnedPacks = (state.settings.pinnedPacks ?? []).filter(
+    (id) => id !== packId
+  );
+  const hidden = new Set(state.settings.hiddenFromRail ?? []);
+  hidden.add(packId);
+  state.settings.hiddenFromRail = Array.from(hidden);
+  state.contextMenu = null;
+  state.settings = await ipc.saveSettings(state.settings);
+  render();
+}
+
+async function togglePackFavorite(packId: string) {
+  if (isShownInRail(packId)) {
+    await removePackFromRail(packId);
+  } else {
+    await pinPackToTop(packId);
+  }
 }
 
 function effectiveRam(packId: string): number {
@@ -258,6 +338,12 @@ async function handleInstall(packId: string) {
     if (state.catalog && !state.catalog.installedPackIds.includes(packId)) {
       state.catalog.installedPackIds.push(packId);
     }
+    if ((state.settings.hiddenFromRail ?? []).includes(packId)) {
+      state.settings.hiddenFromRail = state.settings.hiddenFromRail.filter(
+        (id) => id !== packId
+      );
+      state.settings = await ipc.saveSettings(state.settings);
+    }
   } catch (err) {
     state.downloadProgress[packId] = null;
     state.globalError = errMsg(err);
@@ -365,11 +451,12 @@ async function installSelfUpdate() {
 
 function renderRail(): string {
   const s = t(state.settings.language);
-  const packs = state.catalog?.packs ?? [];
+  const packs = railPacks();
   const packIcons = packs
     .map((pack) => {
       const snap = state.snapshots[pack.id];
       const installed = isInstalled(pack.id);
+      const pinned = isPinned(pack.id);
       const needsUpdate = snap?.state === "update";
       const isSelected = state.view === "pack" && state.selectedPackId === pack.id;
       const dot = needsUpdate
@@ -377,12 +464,14 @@ function renderRail(): string {
         : installed
           ? `<span class="rail-dot installed"></span>`
           : "";
+      const pinMark = pinned ? `<span class="rail-pin-mark">★</span>` : "";
       const iconHtml = pack.iconUrl
-        ? `<img class="rail-pack-img" src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+        ? `<img class="rail-pack-img" src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" draggable="false" />`
         : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
       return `
-        <button class="rail-btn ${isSelected ? "active" : ""}" data-open-pack="${esc(pack.id)}" title="${esc(pack.name)}">
+        <button class="rail-btn ${isSelected ? "active" : ""}" data-rail-pack="${esc(pack.id)}" data-open-pack="${esc(pack.id)}" title="${esc(pack.name)}">
           ${iconHtml}
+          ${pinMark}
           ${dot}
         </button>
       `;
@@ -756,6 +845,7 @@ function renderPackDetail(pack: CatalogPack): string {
     `;
   }
 
+  const inRail = isShownInRail(pack.id);
   return `
     <section class="detail-hero">
       ${pack.bannerUrl ? `<img class="detail-hero-img" src="${esc(pack.bannerUrl)}" alt="" />` : ""}
@@ -766,6 +856,10 @@ function renderPackDetail(pack: CatalogPack): string {
           <h1>${esc(pack.name)}</h1>
           <p class="detail-tagline">${esc(pack.tagline)}</p>
         </div>
+        <button class="fav-btn ${inRail ? "active" : ""}" data-action="toggle-fav">
+          <span>${inRail ? "★" : "☆"}</span>
+          <span>${inRail ? esc(s.inFavorites) : esc(s.addFavorite)}</span>
+        </button>
       </div>
     </section>
     <nav class="detail-tabs">
@@ -1057,6 +1151,41 @@ function renderModal(): string {
   return "";
 }
 
+function renderContextMenu(): string {
+  const ctx = state.contextMenu;
+  if (!ctx) return "";
+  const pack = state.catalog?.packs.find((p) => p.id === ctx.packId);
+  if (!pack) return "";
+  const s = t(state.settings.language);
+  const pinned = isPinned(pack.id);
+  const isFirstPinned = (state.settings.pinnedPacks ?? [])[0] === pack.id;
+  const installed = isInstalled(pack.id);
+  const left = Math.min(ctx.x, Math.max(12, window.innerWidth - 230));
+  const top = Math.min(ctx.y, Math.max(12, window.innerHeight - 170));
+
+  return `
+    <div class="ctx-menu" style="left:${left}px;top:${top}px" role="menu">
+      <div class="ctx-menu-title">${esc(pack.name)}</div>
+      ${
+        !isFirstPinned
+          ? `<button class="ctx-item" data-ctx-action="pin">★ ${esc(s.pinToTop)}</button>`
+          : ""
+      }
+      ${
+        pinned
+          ? `<button class="ctx-item" data-ctx-action="unpin">☆ ${esc(s.unpinPack)}</button>`
+          : ""
+      }
+      ${
+        installed
+          ? `<button class="ctx-item" data-ctx-action="open-dir">📂 ${esc(s.openFolder)}</button>`
+          : ""
+      }
+      <button class="ctx-item danger" data-ctx-action="remove">✕ ${esc(s.removeFromRail)}</button>
+    </div>
+  `;
+}
+
 function render() {
   const root = document.getElementById("app");
   if (!root) return;
@@ -1077,6 +1206,7 @@ function render() {
       </div>
     </div>
     ${renderModal()}
+    ${renderContextMenu()}
   `;
 
   bindEvents(root);
@@ -1102,10 +1232,43 @@ function bindEvents(root: HTMLElement) {
 
   root.querySelectorAll<HTMLElement>("[data-open-pack]").forEach((el) => {
     el.addEventListener("click", () => {
+      state.contextMenu = null;
       const id = el.dataset.openPack;
       if (id) void openPackView(id);
     });
   });
+
+  root.querySelectorAll<HTMLElement>("[data-rail-pack]").forEach((el) => {
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = el.dataset.railPack;
+      if (!id) return;
+      state.contextMenu = { packId: id, x: e.clientX, y: e.clientY };
+      render();
+    });
+  });
+
+  if (state.contextMenu) {
+    const ctxPackId = state.contextMenu.packId;
+    root.querySelector("[data-ctx-action='pin']")?.addEventListener("click", () => {
+      void pinPackToTop(ctxPackId);
+    });
+    root.querySelector("[data-ctx-action='unpin']")?.addEventListener("click", () => {
+      void unpinPack(ctxPackId);
+    });
+    root.querySelector("[data-ctx-action='remove']")?.addEventListener("click", () => {
+      void removePackFromRail(ctxPackId);
+    });
+    root.querySelector("[data-ctx-action='open-dir']")?.addEventListener("click", () => {
+      state.contextMenu = null;
+      render();
+      void ipc.openGameDir(ctxPackId).catch((err) => {
+        state.globalError = errMsg(err);
+        render();
+      });
+    });
+  }
 
   root.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -1217,6 +1380,9 @@ function bindEvents(root: HTMLElement) {
   // Pack-level actions
   const pack = selectedPack();
   if (pack) {
+    root.querySelector("[data-action='toggle-fav']")?.addEventListener("click", () => {
+      void togglePackFavorite(pack.id);
+    });
     root.querySelector("[data-pack-action='verify']")?.addEventListener("click", () => {
       void handleVerify(pack.id);
     });
@@ -1366,6 +1532,35 @@ function bindEvents(root: HTMLElement) {
 }
 
 async function bootstrap() {
+  document.addEventListener("contextmenu", (e) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.closest(".log-pre"))
+    ) {
+      return;
+    }
+    e.preventDefault();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!state.contextMenu) return;
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest(".ctx-menu")) {
+      state.contextMenu = null;
+      render();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.contextMenu) {
+      state.contextMenu = null;
+      render();
+    }
+  });
+
   const [info, settings, accounts] = await Promise.all([
     ipc.appInfo(),
     ipc.getSettings(),

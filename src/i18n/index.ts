@@ -82,6 +82,11 @@ export interface Strings {
   verifyOk: string;
   verifyFound: string;
   noPacksMatch: string;
+  pinToTop: string;
+  unpinPack: string;
+  removeFromRail: string;
+  addFavorite: string;
+  inFavorites: string;
 }
 
 const ES: Strings = {
@@ -166,6 +171,11 @@ const ES: Strings = {
   verifyOk: "Todos los archivos coinciden con el manifiesto oficial.",
   verifyFound: "Se detectaron archivos faltantes o modificados. Pulsa Actualizar para repararlos.",
   noPacksMatch: "No se encontraron modpacks con ese filtro.",
+  pinToTop: "Fijar arriba en la barra",
+  unpinPack: "Quitar de fijados",
+  removeFromRail: "Quitar de la barra lateral",
+  addFavorite: "Añadir a la barra",
+  inFavorites: "En favoritos",
 };
 
 const EN: Strings = {
@@ -250,6 +260,11 @@ const EN: Strings = {
   verifyOk: "All files match the official manifest.",
   verifyFound: "Missing or modified files detected. Click Update to repair them.",
   noPacksMatch: "No modpacks match your current filter.",
+  pinToTop: "Pin to top of sidebar",
+  unpinPack: "Unpin from top",
+  removeFromRail: "Remove from sidebar",
+  addFavorite: "Add to sidebar",
+  inFavorites: "Favorited",
 };
 
 export function t(lang: Language): Strings {
