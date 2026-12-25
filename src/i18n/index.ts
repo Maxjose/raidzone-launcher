@@ -87,6 +87,9 @@ export interface Strings {
   removeFromRail: string;
   addFavorite: string;
   inFavorites: string;
+  viewBanners: string;
+  viewIcons: string;
+  viewList: string;
 }
 
 const ES: Strings = {
@@ -176,6 +179,9 @@ const ES: Strings = {
   removeFromRail: "Quitar de la barra lateral",
   addFavorite: "Añadir a la barra",
   inFavorites: "En favoritos",
+  viewBanners: "Vista banners",
+  viewIcons: "Vista íconos",
+  viewList: "Vista listado",
 };
 
 const EN: Strings = {
@@ -265,6 +271,9 @@ const EN: Strings = {
   removeFromRail: "Remove from sidebar",
   addFavorite: "Add to sidebar",
   inFavorites: "Favorited",
+  viewBanners: "Banner view",
+  viewIcons: "Icon view",
+  viewList: "List view",
 };
 
 export function t(lang: Language): Strings {

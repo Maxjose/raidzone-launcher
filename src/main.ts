@@ -21,6 +21,17 @@ import { t } from "./i18n";
 
 type DetailTab = "overview" | "changelog" | "options";
 type ModalKind = null | "accounts" | "settings" | "logs" | "uninstall";
+type ExploreViewMode = "banners" | "icons" | "list";
+
+function loadExploreView(): ExploreViewMode {
+  try {
+    const v = localStorage.getItem("rz_explore_view");
+    if (v === "icons" || v === "list" || v === "banners") return v;
+  } catch {
+    // ignore
+  }
+  return "banners";
+}
 
 interface UiState {
   info: AppInfo | null;
@@ -36,6 +47,7 @@ interface UiState {
   view: "explore" | "pack";
   selectedPackId: string | null;
   detailTab: DetailTab;
+  exploreView: ExploreViewMode;
   searchQuery: string;
   activeFilter: string;
 
@@ -80,6 +92,7 @@ const state: UiState = {
   view: "explore",
   selectedPackId: null,
   detailTab: "overview",
+  exploreView: loadExploreView(),
   searchQuery: "",
   activeFilter: "all",
 
@@ -456,7 +469,6 @@ function renderRail(): string {
     .map((pack) => {
       const snap = state.snapshots[pack.id];
       const installed = isInstalled(pack.id);
-      const pinned = isPinned(pack.id);
       const needsUpdate = snap?.state === "update";
       const isSelected = state.view === "pack" && state.selectedPackId === pack.id;
       const dot = needsUpdate
@@ -464,14 +476,12 @@ function renderRail(): string {
         : installed
           ? `<span class="rail-dot installed"></span>`
           : "";
-      const pinMark = pinned ? `<span class="rail-pin-mark">★</span>` : "";
       const iconHtml = pack.iconUrl
         ? `<img class="rail-pack-img" src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" draggable="false" />`
         : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
       return `
         <button class="rail-btn ${isSelected ? "active" : ""}" data-rail-pack="${esc(pack.id)}" data-open-pack="${esc(pack.id)}" title="${esc(pack.name)}">
           ${iconHtml}
-          ${pinMark}
           ${dot}
         </button>
       `;
@@ -637,43 +647,117 @@ function renderExplore(): string {
     ),
   ].join("");
 
-  const cardsHtml =
-    filtered.length === 0
-      ? `<div class="empty-state">${esc(s.noPacksMatch)}</div>`
-      : `<div class="pack-grid">${filtered
-          .map((pack) => {
-            const badge = packBadge(pack);
-            const banner = pack.bannerUrl
-              ? `<img src="${esc(pack.bannerUrl)}" alt="" />`
-              : `<div class="pack-card-banner-fallback"><img src="${logoUrl}" alt="" /></div>`;
-            const icon = pack.iconUrl
-              ? `<img src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
-              : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
-            const tags = pack.tags
-              .slice(0, 3)
-              .map((tg) => `<span class="tag-pill">${esc(tg)}</span>`)
-              .join("");
-            return `
-              <button class="pack-card" data-open-pack="${esc(pack.id)}">
-                <div class="pack-card-banner">
-                  ${banner}
-                  <span class="pack-card-badge ${badge.cls}">${esc(badge.label)}</span>
+  let cardsHtml = "";
+  if (filtered.length === 0) {
+    cardsHtml = `<div class="empty-state">${esc(s.noPacksMatch)}</div>`;
+  } else if (state.exploreView === "icons") {
+    cardsHtml = `<div class="pack-grid-icons">${filtered
+      .map((pack) => {
+        const badge = packBadge(pack);
+        const icon = pack.iconUrl
+          ? `<img src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+          : `<span class="rail-pack-monogram" style="font-size:22px">${esc(monogram(pack.name))}</span>`;
+        return `
+          <button class="pack-icon-card" data-open-pack="${esc(pack.id)}">
+            <span class="pack-card-badge ${badge.cls}">${esc(badge.label)}</span>
+            <div class="pack-icon-box xl">${icon}</div>
+            <div>
+              <h3 class="pack-card-title">${esc(pack.name)}</h3>
+              <div class="pack-card-meta">MC ${esc(pack.minecraft)}</div>
+            </div>
+            <p class="pack-card-tagline">${esc(pack.tagline)}</p>
+          </button>
+        `;
+      })
+      .join("")}</div>`;
+  } else if (state.exploreView === "list") {
+    cardsHtml = `<div class="pack-list">${filtered
+      .map((pack) => {
+        const badge = packBadge(pack);
+        const icon = pack.iconUrl
+          ? `<img src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+          : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
+        return `
+          <button class="pack-list-row" data-open-pack="${esc(pack.id)}">
+            <div class="pack-icon-box">${icon}</div>
+            <div class="pack-list-info">
+              <h3 class="pack-card-title">${esc(pack.name)}</h3>
+              <p class="pack-list-desc">${esc(pack.tagline)}</p>
+            </div>
+            <div class="pack-list-right">
+              <span class="pack-card-meta">MC ${esc(pack.minecraft)} · ${esc(pack.loader)}</span>
+              <span class="pack-badge-inline ${badge.cls}">${esc(badge.label)}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join("")}</div>`;
+  } else {
+    cardsHtml = `<div class="pack-grid">${filtered
+      .map((pack) => {
+        const badge = packBadge(pack);
+        const banner = pack.bannerUrl
+          ? `<img src="${esc(pack.bannerUrl)}" alt="" />`
+          : `<div class="pack-card-banner-fallback"><img src="${logoUrl}" alt="" /></div>`;
+        const icon = pack.iconUrl
+          ? `<img src="${esc(pack.iconUrl)}" alt="${esc(pack.name)}" />`
+          : `<span class="rail-pack-monogram">${esc(monogram(pack.name))}</span>`;
+        const tags = pack.tags
+          .slice(0, 3)
+          .map((tg) => `<span class="tag-pill">${esc(tg)}</span>`)
+          .join("");
+        return `
+          <button class="pack-card" data-open-pack="${esc(pack.id)}">
+            <div class="pack-card-banner">
+              ${banner}
+              <span class="pack-card-badge ${badge.cls}">${esc(badge.label)}</span>
+            </div>
+            <div class="pack-card-body">
+              <div class="pack-card-head">
+                <div class="pack-icon-box">${icon}</div>
+                <div>
+                  <h3 class="pack-card-title">${esc(pack.name)}</h3>
+                  <div class="pack-card-meta">MC ${esc(pack.minecraft)} · ${esc(pack.loader)}</div>
                 </div>
-                <div class="pack-card-body">
-                  <div class="pack-card-head">
-                    <div class="pack-icon-box">${icon}</div>
-                    <div>
-                      <h3 class="pack-card-title">${esc(pack.name)}</h3>
-                      <div class="pack-card-meta">MC ${esc(pack.minecraft)} · ${esc(pack.loader)}</div>
-                    </div>
-                  </div>
-                  <p class="pack-card-tagline">${esc(pack.tagline)}</p>
-                  <div class="tag-row">${tags}</div>
-                </div>
-              </button>
-            `;
-          })
-          .join("")}</div>`;
+              </div>
+              <p class="pack-card-tagline">${esc(pack.tagline)}</p>
+              <div class="tag-row">${tags}</div>
+            </div>
+          </button>
+        `;
+      })
+      .join("")}</div>`;
+  }
+
+  const viewSwitcherHtml = `
+    <div class="view-switcher" role="group">
+      <button class="view-btn ${state.exploreView === "banners" ? "active" : ""}" data-view-mode="banners" title="${esc(s.viewBanners)}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="18" height="8" rx="1.5"></rect>
+          <rect x="3" y="14" width="8" height="7" rx="1.5"></rect>
+          <rect x="13" y="14" width="8" height="7" rx="1.5"></rect>
+        </svg>
+      </button>
+      <button class="view-btn ${state.exploreView === "icons" ? "active" : ""}" data-view-mode="icons" title="${esc(s.viewIcons)}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+      </button>
+      <button class="view-btn ${state.exploreView === "list" ? "active" : ""}" data-view-mode="list" title="${esc(s.viewList)}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="8" y1="6" x2="21" y2="6"></line>
+          <line x1="8" y1="12" x2="21" y2="12"></line>
+          <line x1="8" y1="18" x2="21" y2="18"></line>
+          <circle cx="4" cy="6" r="1"></circle>
+          <circle cx="4" cy="12" r="1"></circle>
+          <circle cx="4" cy="18" r="1"></circle>
+        </svg>
+      </button>
+    </div>
+  `;
 
   return `
     <div class="explore-wrap">
@@ -693,6 +777,7 @@ function renderExplore(): string {
           value="${esc(state.searchQuery)}"
         />
         <div class="filter-chips">${chipsHtml}</div>
+        ${viewSwitcherHtml}
       </div>
       ${cardsHtml}
     </div>
@@ -1283,6 +1368,20 @@ function bindEvents(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>("[data-filter]").forEach((el) => {
     el.addEventListener("click", () => {
       state.activeFilter = el.dataset.filter ?? "all";
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-view-mode]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const mode = el.dataset.viewMode as ExploreViewMode | undefined;
+      if (!mode) return;
+      state.exploreView = mode;
+      try {
+        localStorage.setItem("rz_explore_view", mode);
+      } catch {
+        // ignore
+      }
       render();
     });
   });
