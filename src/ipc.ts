@@ -156,6 +156,7 @@ export const ipc = {
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
 
   catalogRefresh: () => invoke<CatalogSnapshot>("catalog_refresh"),
+  openDiscord: () => invoke<void>("open_discord"),
 
   packStatus: (packId: string) => invoke<PackSnapshot>("pack_status", { packId }),
   packCheck: (packId: string) => invoke<PackSnapshot>("pack_check", { packId }),

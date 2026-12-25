@@ -113,6 +113,13 @@ fn manifest_url_for_pack(pack: &CatalogPack, alpha: bool) -> (&str, bool) {
 }
 
 #[tauri::command]
+pub fn open_discord(app: AppHandle) -> AppResult<()> {
+    app.opener()
+        .open_url(DISCORD_URL, None::<&str>)
+        .map_err(|error| AppError::msg(format!("No se pudo abrir Discord: {error}")))
+}
+
+#[tauri::command]
 pub fn open_game_dir(
     app: AppHandle,
     state: State<'_, AppState>,

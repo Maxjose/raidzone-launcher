@@ -61,6 +61,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::catalog_refresh,
+            commands::open_discord,
             commands::open_game_dir,
             commands::open_logs_dir,
             commands::read_latest_log,
