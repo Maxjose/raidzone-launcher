@@ -160,6 +160,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zip_path", type=Path, help="pack ZIP, or the pack folder itself")
     parser.add_argument("output_dir", type=Path)
+    parser.add_argument("--pack", default="plomo", help="Modpack slug/id in RaidZone catalog (e.g. plomo, backrooms-together)")
     parser.add_argument("--version", required=True)
     parser.add_argument("--base-url", required=True,
                         help="Public URL of the payload directory, e.g. http://host:8090/files/")
@@ -210,13 +211,13 @@ def main() -> int:
         if not mc_version or (not forge_version and not neoforge_version):
             raise ValueError(f"Expected net.minecraft and either net.minecraftforge or net.neoforged, found {components}")
         java_version = infer_java_version(mc_version)
-        # Without earlyWindowProvider = "PlomoEarlyLoading" in fml.toml Forge uses its own loading screen and the
-        # plomo-early-loading mod does nothing: refuse a pack whose fml.toml does not enable it, warn if it is missing.
-        fml = next((m for m in archive.infolist() if not m.is_dir() and managed_path(m.filename, root) == FML_CONFIG), None)
-        if fml is None:
-            print(f"WARNING: {FML_CONFIG} is not in the pack; players will not see the PLOMO loading screen.")
-        elif not _EARLY_PROVIDER.search(archive.read(fml).decode("utf-8", errors="replace")):
-            raise ValueError(f'{FML_CONFIG} does not set earlyWindowProvider = "PlomoEarlyLoading"')
+        is_plomo = args.pack.lower() == "plomo"
+        if is_plomo:
+            fml = next((m for m in archive.infolist() if not m.is_dir() and managed_path(m.filename, root) == FML_CONFIG), None)
+            if fml is None:
+                print(f"WARNING: {FML_CONFIG} is not in the pack; players will not see the PLOMO loading screen.")
+            elif not _EARLY_PROVIDER.search(archive.read(fml).decode("utf-8", errors="replace")):
+                raise ValueError(f'{FML_CONFIG} does not set earlyWindowProvider = "PlomoEarlyLoading"')
         for member in archive.infolist():
             if member.is_dir():
                 continue
@@ -230,7 +231,7 @@ def main() -> int:
             seen.add(rel.casefold())
             digest = hashlib.sha256()
             target = args.output_dir / "files" / Path(*PurePosixPath(rel).parts)
-            if rel in (CLIENT_CONFIG_TOML, CLIENT_CONFIG_JSON):
+            if is_plomo and rel in (CLIENT_CONFIG_TOML, CLIENT_CONFIG_JSON):
                 # Force the right serverAddress for the channel so it is never forgotten:
                 # alpha servers for alpha builds, the real server for releases.
                 data = archive.read(member)
@@ -262,12 +263,12 @@ def main() -> int:
                     out.close()
             files.append({"path": rel, "size": member.file_size, "sha256": digest.hexdigest()})
 
-    if args.channel == "alpha" and not client_config_checked:
+    if is_plomo and args.channel == "alpha" and not client_config_checked:
         raise ValueError(f"Neither {CLIENT_CONFIG_JSON} nor {CLIENT_CONFIG_TOML} is in the pack; the alpha would connect to the real server")
     files.sort(key=lambda item: item["path"].casefold())
     manifest = {
         "schema": 1,
-        "pack": "PLOMO",
+        "pack": args.pack,
         "version": args.version,
         "minecraft": mc_version,
         "java": java_version,

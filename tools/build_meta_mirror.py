@@ -70,9 +70,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--minecraft", default="1.20.1,1.21.1", help="comma-separated Minecraft versions")
     parser.add_argument("--forge", default="47.4.16", help="comma-separated Forge versions (optional)")
-    parser.add_argument("--neoforge", default="21.1.268", help="comma-separated NeoForge versions (optional)")
+    parser.add_argument("--neoforge", default="21.1.265,21.1.268", help="comma-separated NeoForge versions (optional)")
     parser.add_argument("--out", type=Path, default=Path("meta-mirror"))
-    parser.add_argument("--cdn", default="https://cdn.playplomo.com/meta/", help="public URL that --out will be uploaded to")
+    parser.add_argument("--cdn", default="https://cdn.raidzone.online/meta/", help="public URL that --out will be uploaded to")
     args = parser.parse_args()
 
     mc_versions = [v.strip() for v in args.minecraft.split(",") if v.strip()]
