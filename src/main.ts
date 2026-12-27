@@ -770,7 +770,7 @@ function renderRail(): string {
   return `
     <aside class="rail">
       <button class="rail-btn rz-home ${state.view === "explore" ? "active" : ""}" data-nav="home" title="${esc(s.raidzoneOfficialTooltip)}">
-        <img src="${rzMarkUrl}" alt="RaidZone" draggable="false" />
+        <span class="rz-mark-icon" style="-webkit-mask-image:url('${rzMarkUrl}');mask-image:url('${rzMarkUrl}')"></span>
       </button>
       ${
         state.info?.enableModrinth

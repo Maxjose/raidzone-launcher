@@ -105,18 +105,30 @@ button:disabled {
 }
 
 .rail-btn.rz-home {
-  background: linear-gradient(145deg, #1b1116, #0f1117);
-  border-color: rgba(225, 29, 53, 0.35);
+  color: var(--text-muted);
 }
 
-.rail-btn.rz-home img {
+.rail-btn.rz-home:hover,
+.rail-btn.rz-home.active {
+  border-color: var(--crimson-bright);
+  color: var(--crimson-bright);
+}
+
+.rz-mark-icon {
+  display: block;
   width: 28px;
-  height: 28px;
-  object-fit: contain;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  height: 20px;
+  background-color: currentColor;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease;
 }
 
-.rail-btn.rz-home:hover img {
+.rail-btn.rz-home:hover .rz-mark-icon {
   transform: scale(1.07);
 }
 
@@ -814,7 +826,7 @@ button:disabled {
   min-width: 0;
 }
 
-.pack-card-head > div {
+.pack-card-head > div:not(.pack-icon-box) {
   min-width: 0;
   flex: 1;
 }
