@@ -24,7 +24,7 @@ pub const ENABLE_CURSEFORGE: bool = true;
 /// Modrinth public API v2 base URL (no API key required).
 pub const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
 
-/// CurseForge API v1 base URL (set to your proxy URL, e.g. Cloudflare Worker, or official API).
-pub const CURSEFORGE_API_BASE: &str = "https://api.curseforge.com/v1";
-/// CurseForge API Key (optional if using a proxy that injects `x-api-key`).
+/// CurseForge API v1 base URL (Cloudflare Worker proxy holding the encrypted x-api-key).
+pub const CURSEFORGE_API_BASE: &str = "https://cf-api.raidzone.online/v1";
+/// CurseForge API Key (empty because `cf-api.raidzone.online` injects `x-api-key` server-side).
 pub const CURSEFORGE_API_KEY: &str = "";
