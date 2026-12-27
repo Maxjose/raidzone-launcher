@@ -1,6 +1,6 @@
 [package]
 name = "raidzone-launcher"
-version = "1.0.1"
+version = "1.1.0"
 description = "RaidZone Launcher: explora, descarga, actualiza e inicia los modpacks de RaidZone"
 authors = ["Maxjose"]
 edition = "2021"
