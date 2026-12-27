@@ -15,7 +15,8 @@ use super::{
     build_mmc_pack_json, cleanup_obsolete_external_files, download_external_files,
     extract_zip_overrides, finalize_external_install, is_safe_external_rel_path,
     make_external_pack_id, read_external_meta, DownloadTask, ExternalInstallOutcome,
-    ExternalSearchHit, ExternalSource, ExternalVersion, InstalledExternalPack,
+    ExternalProjectDetail, ExternalSearchHit, ExternalSource, ExternalVersion,
+    InstalledExternalPack,
 };
 
 fn ensure_enabled() -> AppResult<()> {
@@ -49,6 +50,10 @@ struct MrSearchHit {
     #[serde(default)]
     icon_url: Option<String>,
     #[serde(default)]
+    featured_gallery: Option<String>,
+    #[serde(default)]
+    gallery: Vec<String>,
+    #[serde(default)]
     downloads: u64,
     #[serde(default)]
     categories: Vec<String>,
@@ -62,6 +67,8 @@ struct MrVersion {
     name: String,
     version_number: String,
     #[serde(default)]
+    changelog: Option<String>,
+    #[serde(default)]
     game_versions: Vec<String>,
     #[serde(default)]
     loaders: Vec<String>,
@@ -69,6 +76,25 @@ struct MrVersion {
     date_published: String,
     #[serde(default)]
     files: Vec<MrVersionFile>,
+}
+
+#[derive(Deserialize)]
+struct MrProject {
+    #[serde(default)]
+    slug: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    gallery: Vec<MrGalleryItem>,
+}
+
+#[derive(Deserialize)]
+struct MrGalleryItem {
+    url: String,
+    #[serde(default)]
+    featured: bool,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +188,10 @@ pub async fn search(
                 .cloned()
                 .collect();
             let pack_id = make_external_pack_id(ExternalSource::Modrinth, &h.slug);
+            let banner_url = h
+                .featured_gallery
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| h.gallery.into_iter().find(|s| !s.trim().is_empty()));
             ExternalSearchHit {
                 source: ExternalSource::Modrinth,
                 project_id: h.project_id,
@@ -171,6 +201,7 @@ pub async fn search(
                 tagline: h.description,
                 author: h.author,
                 icon_url: h.icon_url.filter(|s| !s.trim().is_empty()),
+                banner_url,
                 downloads: h.downloads,
                 categories: h.categories,
                 mc_versions: h.versions,
@@ -221,9 +252,48 @@ pub async fn list_versions(project_id: &str) -> AppResult<Vec<ExternalVersion>> 
                 download_url: Some(primary.url.clone()),
                 file_name: primary.filename.clone(),
                 file_size: primary.size,
+                changelog: v.changelog.filter(|s| !s.trim().is_empty()),
             })
         })
         .collect())
+}
+
+pub async fn get_project_detail(project_id: &str) -> AppResult<ExternalProjectDetail> {
+    ensure_enabled()?;
+    let client = http_client()?;
+    let resp = client
+        .get(format!("{MODRINTH_API_BASE}/project/{project_id}"))
+        .send()
+        .await
+        .map_err(|e| AppError::msg(format!("No se pudo consultar el detalle en Modrinth: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(AppError::msg(format!(
+            "Modrinth devolvió HTTP {} al obtener el proyecto.",
+            resp.status().as_u16()
+        )));
+    }
+    let proj: MrProject = resp.json().await?;
+    let banner_url = proj
+        .gallery
+        .iter()
+        .find(|g| g.featured)
+        .or_else(|| proj.gallery.first())
+        .map(|g| g.url.clone());
+    let description = if !proj.body.trim().is_empty() {
+        proj.body
+    } else {
+        proj.description
+    };
+    let website_url = if !proj.slug.is_empty() {
+        Some(format!("https://modrinth.com/modpack/{}", proj.slug))
+    } else {
+        None
+    };
+    Ok(ExternalProjectDetail {
+        description,
+        banner_url,
+        website_url,
+    })
 }
 
 pub async fn install_version<F>(
@@ -234,6 +304,7 @@ pub async fn install_version<F>(
     name: &str,
     tagline: &str,
     icon_url: Option<String>,
+    banner_url: Option<String>,
     on_progress: F,
 ) -> AppResult<ExternalInstallOutcome>
 where
@@ -351,6 +422,7 @@ where
         name: name.to_string(),
         tagline: tagline.to_string(),
         icon_url,
+        banner_url,
         minecraft: mc_version,
         loader: loader_name,
         loader_version,

@@ -107,6 +107,12 @@ export interface Strings {
   manualDownloadsDesc: string;
   openLink: string;
   cfNotConfigured: string;
+  authorLabel: string;
+  downloadsLabel: string;
+  latestVersionLabel: string;
+  openWebsite: string;
+  backLabel: string;
+  raidzoneOfficialTooltip: string;
 }
 
 const ES: Strings = {
@@ -218,6 +224,12 @@ const ES: Strings = {
   openLink: "Abrir enlace",
   cfNotConfigured:
     "CurseForge requiere configurar una API Key gratuita (console.curseforge.com) o un proxy en src-tauri/src/brand.rs. Mientras tanto, Modrinth funciona al 100% sin clave.",
+  authorLabel: "Autor",
+  downloadsLabel: "Descargas",
+  latestVersionLabel: "Última versión",
+  openWebsite: "Ver página oficial",
+  backLabel: "Volver",
+  raidzoneOfficialTooltip: "RaidZone · Modpacks Oficiales",
 };
 
 const EN: Strings = {
@@ -329,6 +341,12 @@ const EN: Strings = {
   openLink: "Open link",
   cfNotConfigured:
     "CurseForge requires a free API Key (console.curseforge.com) or proxy configured in src-tauri/src/brand.rs. Modrinth works out of the box with no key.",
+  authorLabel: "Author",
+  downloadsLabel: "Downloads",
+  latestVersionLabel: "Latest version",
+  openWebsite: "Open official page",
+  backLabel: "Back",
+  raidzoneOfficialTooltip: "RaidZone · Official Modpacks",
 };
 
 export function t(lang: Language): Strings {

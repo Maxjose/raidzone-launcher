@@ -43,10 +43,19 @@ pub struct ExternalSearchHit {
     pub tagline: String,
     pub author: String,
     pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
     pub downloads: u64,
     pub categories: Vec<String>,
     pub mc_versions: Vec<String>,
     pub loaders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalProjectDetail {
+    pub description: String,
+    pub banner_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +70,8 @@ pub struct ExternalVersion {
     pub download_url: Option<String>,
     pub file_name: String,
     pub file_size: u64,
+    #[serde(default)]
+    pub changelog: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +86,8 @@ pub struct InstalledExternalPack {
     pub name: String,
     pub tagline: String,
     pub icon_url: Option<String>,
+    #[serde(default)]
+    pub banner_url: Option<String>,
     pub minecraft: String,
     pub loader: String,
     pub loader_version: String,

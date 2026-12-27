@@ -8,8 +8,8 @@ use crate::catalog::{fetch_catalog, list_installed_pack_ids, CatalogPack, Catalo
 use crate::config::{Settings, MAX_MEMORY_MB, MIN_MEMORY_MB};
 use crate::error::{AppError, AppResult};
 use crate::external::{
-    self, ExternalInstallOutcome, ExternalSearchHit, ExternalSource, ExternalVersion,
-    InstalledExternalPack,
+    self, ExternalInstallOutcome, ExternalProjectDetail, ExternalSearchHit, ExternalSource,
+    ExternalVersion, InstalledExternalPack,
 };
 use crate::paths::validate_pack_id;
 use crate::state::AppState;
@@ -179,6 +179,17 @@ pub async fn external_versions(
 }
 
 #[tauri::command]
+pub async fn external_project_detail(
+    source: ExternalSource,
+    project_id: String,
+) -> AppResult<ExternalProjectDetail> {
+    match source {
+        ExternalSource::Modrinth => external::modrinth::get_project_detail(&project_id).await,
+        ExternalSource::Curseforge => external::curseforge::get_project_detail(&project_id).await,
+    }
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn external_install(
     app: AppHandle,
@@ -190,6 +201,7 @@ pub async fn external_install(
     name: String,
     tagline: String,
     icon_url: Option<String>,
+    banner_url: Option<String>,
 ) -> AppResult<ExternalInstallOutcome> {
     let app_for_events = app.clone();
     let cb = move |progress| {
@@ -205,6 +217,7 @@ pub async fn external_install(
                 &name,
                 &tagline,
                 icon_url,
+                banner_url,
                 cb,
             )
             .await
@@ -218,6 +231,7 @@ pub async fn external_install(
                 &name,
                 &tagline,
                 icon_url,
+                banner_url,
                 cb,
             )
             .await

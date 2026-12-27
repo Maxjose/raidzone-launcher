@@ -17,7 +17,8 @@ use super::{
     build_mmc_pack_json, cleanup_obsolete_external_files, download_external_files,
     extract_zip_overrides, finalize_external_install, is_safe_external_rel_path,
     make_external_pack_id, read_external_meta, DownloadTask, ExternalInstallOutcome,
-    ExternalSearchHit, ExternalSource, ExternalVersion, InstalledExternalPack, ManualDownloadItem,
+    ExternalProjectDetail, ExternalSearchHit, ExternalSource, ExternalVersion,
+    InstalledExternalPack, ManualDownloadItem,
 };
 
 const MINECRAFT_GAME_ID: u32 = 432;
@@ -77,6 +78,10 @@ struct CfMod {
     #[serde(default)]
     logo: Option<CfLogo>,
     #[serde(default)]
+    screenshots: Vec<CfScreenshot>,
+    #[serde(default)]
+    links: Option<CfLinks>,
+    #[serde(default)]
     authors: Vec<CfAuthor>,
     #[serde(default)]
     categories: Vec<CfCategory>,
@@ -88,6 +93,22 @@ struct CfMod {
 struct CfLogo {
     #[serde(default)]
     url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CfScreenshot {
+    #[serde(default)]
+    thumbnail_url: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CfLinks {
+    #[serde(default)]
+    website_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +275,11 @@ pub async fn search(
                 .into_iter()
                 .collect();
             let pack_id = make_external_pack_id(ExternalSource::Curseforge, &m.slug);
+            let banner_url = m
+                .screenshots
+                .into_iter()
+                .find_map(|s| s.url.or(s.thumbnail_url))
+                .filter(|s| !s.trim().is_empty());
             ExternalSearchHit {
                 source: ExternalSource::Curseforge,
                 project_id: m.id.to_string(),
@@ -267,6 +293,7 @@ pub async fn search(
                     .map(|a| a.name.clone())
                     .unwrap_or_default(),
                 icon_url: m.logo.and_then(|l| l.url),
+                banner_url,
                 downloads: m.download_count,
                 categories: m.categories.into_iter().map(|c| c.name).collect(),
                 mc_versions,
@@ -318,9 +345,110 @@ pub async fn list_versions(project_id: &str) -> AppResult<Vec<ExternalVersion>> 
                 download_url: f.download_url,
                 file_name: f.file_name,
                 file_size: f.file_length,
+                changelog: None,
             }
         })
         .collect())
+}
+
+pub async fn get_project_detail(project_id: &str) -> AppResult<ExternalProjectDetail> {
+    ensure_ready()?;
+    let client = http_client()?;
+    let mod_resp = client
+        .get(format!("{CURSEFORGE_API_BASE}/mods/{project_id}"))
+        .send()
+        .await
+        .map_err(|e| AppError::msg(format!("No se pudo consultar el detalle en CurseForge: {e}")))?;
+    if !mod_resp.status().is_success() {
+        return Err(AppError::msg(format!(
+            "CurseForge devolvió HTTP {} al obtener el modpack.",
+            mod_resp.status().as_u16()
+        )));
+    }
+    let env: CfEnvelope<CfMod> = mod_resp.json().await?;
+    let m = env.data;
+    let banner_url = m
+        .screenshots
+        .into_iter()
+        .find_map(|s| s.url.or(s.thumbnail_url))
+        .filter(|s| !s.trim().is_empty());
+    let website_url = m
+        .links
+        .and_then(|l| l.website_url)
+        .or_else(|| Some(format!("https://www.curseforge.com/minecraft/modpacks/{}", m.slug)));
+
+    // Try fetching full HTML description and strip tags to clean plain text
+    let mut description = m.summary;
+    if let Ok(desc_resp) = client
+        .get(format!("{CURSEFORGE_API_BASE}/mods/{project_id}/description"))
+        .send()
+        .await
+    {
+        if desc_resp.status().is_success() {
+            if let Ok(desc_env) = desc_resp.json::<CfEnvelope<String>>().await {
+                let stripped = strip_html_to_text(&desc_env.data);
+                if !stripped.trim().is_empty() {
+                    description = stripped;
+                }
+            }
+        }
+    }
+
+    Ok(ExternalProjectDetail {
+        description,
+        banner_url,
+        website_url,
+    })
+}
+
+fn strip_html_to_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len().min(8192));
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    for ch in html.chars() {
+        if ch == '<' {
+            in_tag = true;
+            tag_buf.clear();
+        } else if ch == '>' {
+            in_tag = false;
+            let t = tag_buf.trim().to_lowercase();
+            if t.starts_with("br")
+                || t.starts_with("/p")
+                || t.starts_with("/div")
+                || t.starts_with("/h")
+                || t.starts_with("/li")
+            {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            } else if t.starts_with("li") {
+                if !out.ends_with('\n') && !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str("• ");
+            }
+        } else if in_tag {
+            if tag_buf.len() < 16 {
+                tag_buf.push(ch);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    let lines: Vec<&str> = decoded
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(60)
+        .collect();
+    lines.join("\n\n")
 }
 
 pub async fn install_version<F>(
@@ -331,6 +459,7 @@ pub async fn install_version<F>(
     name: &str,
     tagline: &str,
     icon_url: Option<String>,
+    banner_url: Option<String>,
     on_progress: F,
 ) -> AppResult<ExternalInstallOutcome>
 where
@@ -486,6 +615,7 @@ where
         name: name.to_string(),
         tagline: tagline.to_string(),
         icon_url,
+        banner_url,
         minecraft: manifest.minecraft.version,
         loader: loader_name,
         loader_version,

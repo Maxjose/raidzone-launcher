@@ -47,10 +47,17 @@ export interface ExternalSearchHit {
   tagline: string;
   author: string;
   iconUrl: string | null;
+  bannerUrl: string | null;
   downloads: number;
   categories: string[];
   mcVersions: string[];
   loaders: string[];
+}
+
+export interface ExternalProjectDetail {
+  description: string;
+  bannerUrl: string | null;
+  websiteUrl: string | null;
 }
 
 export interface ExternalVersion {
@@ -63,6 +70,7 @@ export interface ExternalVersion {
   downloadUrl: string | null;
   fileName: string;
   fileSize: number;
+  changelog: string | null;
 }
 
 export interface InstalledExternalPack {
@@ -75,6 +83,7 @@ export interface InstalledExternalPack {
   name: string;
   tagline: string;
   iconUrl: string | null;
+  bannerUrl: string | null;
   minecraft: string;
   loader: string;
   loaderVersion: string;
@@ -238,6 +247,8 @@ export const ipc = {
     }),
   externalVersions: (source: ExternalSource, projectId: string) =>
     invoke<ExternalVersion[]>("external_versions", { source, projectId }),
+  externalProjectDetail: (source: ExternalSource, projectId: string) =>
+    invoke<ExternalProjectDetail>("external_project_detail", { source, projectId }),
   externalInstall: (params: {
     source: ExternalSource;
     projectId: string;
@@ -246,6 +257,7 @@ export const ipc = {
     name: string;
     tagline: string;
     iconUrl: string | null;
+    bannerUrl: string | null;
   }) => invoke<ExternalInstallOutcome>("external_install", params),
 
   packStatus: (packId: string) => invoke<PackSnapshot>("pack_status", { packId }),

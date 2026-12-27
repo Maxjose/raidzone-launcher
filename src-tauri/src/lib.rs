@@ -67,6 +67,7 @@ pub fn run() {
             commands::external_installed_list,
             commands::external_search,
             commands::external_versions,
+            commands::external_project_detail,
             commands::external_install,
             commands::open_game_dir,
             commands::open_logs_dir,
