@@ -1039,6 +1039,7 @@ button:disabled {
 .overview-grid {
   display: grid;
   grid-template-columns: 1.6fr 1fr;
+  align-items: start;
   gap: 20px;
 }
 
