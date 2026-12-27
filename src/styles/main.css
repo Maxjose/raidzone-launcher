@@ -1540,3 +1540,117 @@ button:disabled {
   background: rgba(225, 29, 53, 0.18);
   color: #fff;
 }
+
+/* ==================== EXTERNAL PROVIDERS (MODRINTH / CURSEFORGE) ==================== */
+.rail-btn.modrinth.active,
+.rail-btn.modrinth:hover {
+  border-color: #1bd96a;
+  color: #1bd96a;
+}
+
+.rail-btn.curseforge.active,
+.rail-btn.curseforge:hover {
+  border-color: #f16436;
+  color: #f16436;
+}
+
+.ext-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ext-select {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text);
+  outline: none;
+}
+
+.ext-select:focus {
+  border-color: var(--crimson);
+}
+
+.ext-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.ext-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.ext-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.ext-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ext-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.version-row {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.version-row.current {
+  border-color: rgba(34, 197, 94, 0.55);
+}
+
+.source-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.source-pill.modrinth {
+  background: rgba(27, 217, 106, 0.15);
+  border: 1px solid rgba(27, 217, 106, 0.45);
+  color: #6ee7b7;
+}
+
+.source-pill.curseforge {
+  background: rgba(241, 100, 54, 0.16);
+  border: 1px solid rgba(241, 100, 54, 0.45);
+  color: #fdba74;
+}

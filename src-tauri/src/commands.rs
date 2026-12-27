@@ -3,10 +3,14 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::accounts::AccountsSnapshot;
-use crate::brand::{CDN_BASE_URL, DISCORD_URL};
+use crate::brand::{CDN_BASE_URL, DISCORD_URL, ENABLE_CURSEFORGE, ENABLE_MODRINTH};
 use crate::catalog::{fetch_catalog, list_installed_pack_ids, CatalogPack, CatalogSnapshot};
 use crate::config::{Settings, MAX_MEMORY_MB, MIN_MEMORY_MB};
 use crate::error::{AppError, AppResult};
+use crate::external::{
+    self, ExternalInstallOutcome, ExternalSearchHit, ExternalSource, ExternalVersion,
+    InstalledExternalPack,
+};
 use crate::paths::validate_pack_id;
 use crate::state::AppState;
 use crate::updater::{PackSnapshot, VerifyOutcome};
@@ -30,6 +34,9 @@ pub struct AppInfo {
     pub max_memory_mb: u32,
     pub discord_url: &'static str,
     pub cdn_base_url: &'static str,
+    pub enable_modrinth: bool,
+    pub enable_curseforge: bool,
+    pub curseforge_configured: bool,
 }
 
 #[tauri::command]
@@ -54,6 +61,9 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
         max_memory_mb,
         discord_url: DISCORD_URL,
         cdn_base_url: CDN_BASE_URL,
+        enable_modrinth: ENABLE_MODRINTH,
+        enable_curseforge: ENABLE_CURSEFORGE,
+        curseforge_configured: external::curseforge::is_configured(),
     }
 }
 
@@ -117,6 +127,102 @@ pub fn open_discord(app: AppHandle) -> AppResult<()> {
     app.opener()
         .open_url(DISCORD_URL, None::<&str>)
         .map_err(|error| AppError::msg(format!("No se pudo abrir Discord: {error}")))
+}
+
+#[tauri::command]
+pub fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
+    if !url.starts_with("https://") {
+        return Err(AppError::msg("Solo se permiten enlaces HTTPS."));
+    }
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|error| AppError::msg(format!("No se pudo abrir el enlace: {error}")))
+}
+
+#[tauri::command]
+pub fn external_installed_list(state: State<'_, AppState>) -> Vec<InstalledExternalPack> {
+    external::list_installed_external_packs(&state.paths)
+}
+
+#[tauri::command]
+pub async fn external_search(
+    source: ExternalSource,
+    query: String,
+    mc_version: Option<String>,
+    loader: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> AppResult<Vec<ExternalSearchHit>> {
+    let off = offset.unwrap_or(0);
+    let lim = limit.unwrap_or(20);
+    match source {
+        ExternalSource::Modrinth => {
+            external::modrinth::search(&query, mc_version.as_deref(), loader.as_deref(), off, lim)
+                .await
+        }
+        ExternalSource::Curseforge => {
+            external::curseforge::search(&query, mc_version.as_deref(), loader.as_deref(), off, lim)
+                .await
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn external_versions(
+    source: ExternalSource,
+    project_id: String,
+) -> AppResult<Vec<ExternalVersion>> {
+    match source {
+        ExternalSource::Modrinth => external::modrinth::list_versions(&project_id).await,
+        ExternalSource::Curseforge => external::curseforge::list_versions(&project_id).await,
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn external_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source: ExternalSource,
+    project_id: String,
+    slug: String,
+    version_id: String,
+    name: String,
+    tagline: String,
+    icon_url: Option<String>,
+) -> AppResult<ExternalInstallOutcome> {
+    let app_for_events = app.clone();
+    let cb = move |progress| {
+        let _ = app_for_events.emit(EVENT_PACK_PROGRESS, &progress);
+    };
+    match source {
+        ExternalSource::Modrinth => {
+            external::modrinth::install_version(
+                &state.paths,
+                &project_id,
+                &slug,
+                &version_id,
+                &name,
+                &tagline,
+                icon_url,
+                cb,
+            )
+            .await
+        }
+        ExternalSource::Curseforge => {
+            external::curseforge::install_version(
+                &state.paths,
+                &project_id,
+                &slug,
+                &version_id,
+                &name,
+                &tagline,
+                icon_url,
+                cb,
+            )
+            .await
+        }
+    }
 }
 
 #[tauri::command]
@@ -340,6 +446,7 @@ pub async fn launch_game(
         .as_ref()
         .and_then(|c| c.find_pack(&pack_id))
         .map(|p| p.name.clone())
+        .or_else(|| external::read_external_meta(&state.paths, &pack_id).map(|m| m.name))
         .unwrap_or_else(|| pack_id.clone());
 
     let account = state

@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::brand::{META_BASE_URL, USER_AGENT};
+use crate::brand::{META_BASE_URL, PRISM_META_BASE_URL, USER_AGENT};
 use crate::config::write_atomic;
 use crate::error::{AppError, AppResult};
 use crate::paths::DataPaths;
@@ -249,6 +249,7 @@ pub fn library_applies_to_current_os(lib: &MetaLibrary) -> bool {
 
 async fn fetch_verified(
     client: &reqwest::Client,
+    base_url: &str,
     cache_dir: &Path,
     rel_path: &str,
     expected_sha256: Option<&str>,
@@ -263,7 +264,7 @@ async fn fetch_verified(
         }
     }
 
-    let url = format!("{META_BASE_URL}{rel_path}");
+    let url = format!("{base_url}{rel_path}");
     match client.get(&url).send().await {
         Ok(resp) if resp.status().is_success() => {
             let bytes = resp
@@ -307,19 +308,14 @@ async fn fetch_verified(
     }
 }
 
-pub async fn fetch_meta_file(
-    paths: &DataPaths,
+async fn fetch_meta_file_from(
+    client: &reqwest::Client,
+    base_url: &str,
+    cache_dir: &Path,
     uid: &str,
     version: &str,
 ) -> AppResult<Vec<u8>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|e| AppError::msg(format!("Error HTTP metadatos: {e}")))?;
-
-    let cache_dir = paths.meta_cache_dir().join("v1");
-    let root_bytes = fetch_verified(&client, &cache_dir, "index.json", None).await?;
+    let root_bytes = fetch_verified(client, base_url, cache_dir, "index.json", None).await?;
     let root: MetaRootIndex = serde_json::from_slice(&root_bytes)?;
 
     let pkg_entry = root
@@ -329,8 +325,9 @@ pub async fn fetch_meta_file(
         .ok_or_else(|| AppError::msg(format!("Paquete de metadatos '{uid}' no encontrado.")))?;
 
     let pkg_bytes = fetch_verified(
-        &client,
-        &cache_dir,
+        client,
+        base_url,
+        cache_dir,
         &format!("{uid}/index.json"),
         Some(&pkg_entry.sha256),
     )
@@ -348,12 +345,36 @@ pub async fn fetch_meta_file(
         })?;
 
     fetch_verified(
-        &client,
-        &cache_dir,
+        client,
+        base_url,
+        cache_dir,
         &format!("{uid}/{version}.json"),
         Some(&ver_entry.sha256),
     )
     .await
+}
+
+pub async fn fetch_meta_file(
+    paths: &DataPaths,
+    uid: &str,
+    version: &str,
+) -> AppResult<Vec<u8>> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent(USER_AGENT)
+        .build()
+        .map_err(|e| AppError::msg(format!("Error HTTP metadatos: {e}")))?;
+
+    let own_cache = paths.meta_cache_dir().join("v1");
+    if let Ok(bytes) =
+        fetch_meta_file_from(&client, META_BASE_URL, &own_cache, uid, version).await
+    {
+        return Ok(bytes);
+    }
+
+    // Fallback to Prism Launcher's public meta server for arbitrary CurseForge/Modrinth versions & Fabric.
+    let prism_cache = paths.meta_cache_dir().join("prism-v1");
+    fetch_meta_file_from(&client, PRISM_META_BASE_URL, &prism_cache, uid, version).await
 }
 
 /// Resolves Minecraft, LWJGL3 and Forge/NeoForge metadata from `instances/<pack_id>/mmc-pack.json`.
@@ -398,6 +419,18 @@ pub async fn resolve_instance_meta(paths: &DataPaths, pack_id: &str) -> AppResul
     } else if let Some(fg_ver) = by_uid.get("net.minecraftforge").copied() {
         let bytes = fetch_meta_file(paths, "net.minecraftforge", fg_ver).await?;
         Some(serde_json::from_slice::<MetaComponent>(&bytes)?)
+    } else if let Some(fab_ver) = by_uid.get("net.fabricmc.fabric-loader").copied() {
+        let bytes = fetch_meta_file(paths, "net.fabricmc.fabric-loader", fab_ver).await?;
+        let mut fab = serde_json::from_slice::<MetaComponent>(&bytes)?;
+        // Fabric requires intermediary mappings for the target Minecraft version.
+        if let Ok(inter_bytes) =
+            fetch_meta_file(paths, "net.fabricmc.intermediary", mc_ver).await
+        {
+            if let Ok(inter) = serde_json::from_slice::<MetaComponent>(&inter_bytes) {
+                fab.libraries.extend(inter.libraries);
+            }
+        }
+        Some(fab)
     } else {
         None
     };

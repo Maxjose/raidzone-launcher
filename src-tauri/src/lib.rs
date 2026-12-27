@@ -16,6 +16,7 @@ mod catalog;
 mod commands;
 mod config;
 mod error;
+mod external;
 mod minecraft;
 mod paths;
 mod state;
@@ -62,6 +63,11 @@ pub fn run() {
             commands::save_settings,
             commands::catalog_refresh,
             commands::open_discord,
+            commands::open_external_url,
+            commands::external_installed_list,
+            commands::external_search,
+            commands::external_versions,
+            commands::external_install,
             commands::open_game_dir,
             commands::open_logs_dir,
             commands::read_latest_log,

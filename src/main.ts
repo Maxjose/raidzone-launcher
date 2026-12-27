@@ -11,7 +11,12 @@ import {
   type CatalogPack,
   type CatalogSnapshot,
   type DownloadProgress,
+  type ExternalSearchHit,
+  type ExternalSource,
+  type ExternalVersion,
+  type InstalledExternalPack,
   type LaunchProgress,
+  type ManualDownloadItem,
   type PackSnapshot,
   type Settings,
   type VerifyProgress,
@@ -19,8 +24,16 @@ import {
 import { t } from "./i18n";
 
 type DetailTab = "overview" | "changelog" | "options";
-type ModalKind = null | "accounts" | "settings" | "logs" | "uninstall";
+type ModalKind =
+  | null
+  | "accounts"
+  | "settings"
+  | "logs"
+  | "uninstall"
+  | "ext-versions"
+  | "manual-downloads";
 type ExploreViewMode = "banners" | "icons" | "list";
+type MainView = "explore" | "pack" | "modrinth" | "curseforge" | "external-pack";
 
 function loadExploreView(): ExploreViewMode {
   try {
@@ -43,12 +56,36 @@ interface UiState {
   launchProgress: Record<string, LaunchProgress | null>;
   runningPackId: string | null;
 
-  view: "explore" | "pack";
+  view: MainView;
   selectedPackId: string | null;
   detailTab: DetailTab;
   exploreView: ExploreViewMode;
   searchQuery: string;
   activeFilter: string;
+
+  // External providers (Modrinth & CurseForge)
+  externalInstalled: InstalledExternalPack[];
+  extQuery: Record<ExternalSource, string>;
+  extMcVersion: Record<ExternalSource, string>;
+  extLoader: Record<ExternalSource, string>;
+  extResults: Record<ExternalSource, ExternalSearchHit[]>;
+  extLoading: Record<ExternalSource, boolean>;
+  extLoadedOnce: Record<ExternalSource, boolean>;
+  extError: Record<ExternalSource, string | null>;
+  extInstallingPackId: string | null;
+  extPickerTarget: {
+    source: ExternalSource;
+    projectId: string;
+    slug: string;
+    packId: string;
+    name: string;
+    tagline: string;
+    iconUrl: string | null;
+  } | null;
+  extPickerVersions: ExternalVersion[];
+  extPickerLoading: boolean;
+  manualDownloads: ManualDownloadItem[];
+  manualDownloadsPackId: string | null;
 
   modal: ModalKind;
   msLoginBusy: boolean;
@@ -95,6 +132,21 @@ const state: UiState = {
   searchQuery: "",
   activeFilter: "all",
 
+  externalInstalled: [],
+  extQuery: { modrinth: "", curseforge: "" },
+  extMcVersion: { modrinth: "", curseforge: "" },
+  extLoader: { modrinth: "", curseforge: "" },
+  extResults: { modrinth: [], curseforge: [] },
+  extLoading: { modrinth: false, curseforge: false },
+  extLoadedOnce: { modrinth: false, curseforge: false },
+  extError: { modrinth: null, curseforge: null },
+  extInstallingPackId: null,
+  extPickerTarget: null,
+  extPickerVersions: [],
+  extPickerLoading: false,
+  manualDownloads: [],
+  manualDownloadsPackId: null,
+
   modal: null,
   msLoginBusy: false,
   offlineInput: "",
@@ -135,6 +187,12 @@ function formatRam(mb: number): string {
   return `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB (${mb} MB)`;
 }
 
+function formatDownloads(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
 function errMsg(err: unknown): string {
   if (typeof err === "string") return err;
   if (err && typeof err === "object" && "message" in err) {
@@ -160,7 +218,13 @@ function selectedPack(): CatalogPack | null {
   return state.catalog.packs.find((p) => p.id === state.selectedPackId) ?? null;
 }
 
+function selectedExternalPack(): InstalledExternalPack | null {
+  if (!state.selectedPackId) return null;
+  return state.externalInstalled.find((p) => p.packId === state.selectedPackId) ?? null;
+}
+
 function isInstalled(packId: string): boolean {
+  if (state.externalInstalled.some((e) => e.packId === packId)) return true;
   const snap = state.snapshots[packId];
   if (snap) return snap.isInstalled;
   return state.catalog?.installedPackIds.includes(packId) ?? false;
@@ -176,10 +240,29 @@ function isShownInRail(packId: string): boolean {
   return !(state.settings.hiddenFromRail ?? []).includes(packId);
 }
 
-function railPacks(): CatalogPack[] {
-  const packs = state.catalog?.packs ?? [];
-  const byId = new Map(packs.map((p) => [p.id, p]));
-  const result: CatalogPack[] = [];
+interface RailEntry {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  external: boolean;
+}
+
+function railPacks(): RailEntry[] {
+  const official = (state.catalog?.packs ?? []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    iconUrl: p.iconUrl,
+    external: false,
+  }));
+  const external = state.externalInstalled.map((e) => ({
+    id: e.packId,
+    name: e.name,
+    iconUrl: e.iconUrl,
+    external: true,
+  }));
+  const all = [...official, ...external];
+  const byId = new Map(all.map((p) => [p.id, p]));
+  const result: RailEntry[] = [];
   const added = new Set<string>();
 
   for (const id of state.settings.pinnedPacks ?? []) {
@@ -190,7 +273,7 @@ function railPacks(): CatalogPack[] {
     }
   }
   const hidden = new Set(state.settings.hiddenFromRail ?? []);
-  for (const p of packs) {
+  for (const p of all) {
     if (!added.has(p.id) && isInstalled(p.id) && !hidden.has(p.id)) {
       result.push(p);
       added.add(p.id);
@@ -289,6 +372,17 @@ async function checkPack(packId: string, silent = false) {
 }
 
 async function openPackView(packId: string) {
+  const ext = state.externalInstalled.find((e) => e.packId === packId);
+  if (ext) {
+    state.view = "external-pack";
+    state.selectedPackId = packId;
+    state.detailTab = "overview";
+    state.settings.selectedPackId = packId;
+    void ipc.saveSettings(state.settings).catch(() => {});
+    render();
+    return;
+  }
+
   state.view = "pack";
   state.selectedPackId = packId;
   state.detailTab = "overview";
@@ -303,6 +397,123 @@ async function openPackView(packId: string) {
     if (!snap || snap.state === "idle" || snap.state === "failed") {
       await checkPack(packId, true);
     }
+  }
+}
+
+async function openExternalBrowser(source: ExternalSource) {
+  state.view = source;
+  render();
+  if (!state.extLoadedOnce[source]) {
+    if (source === "curseforge" && !state.info?.curseforgeConfigured) return;
+    await searchExternal(source);
+  }
+}
+
+async function searchExternal(source: ExternalSource) {
+  state.extLoading[source] = true;
+  state.extError[source] = null;
+  render();
+  try {
+    state.extResults[source] = await ipc.externalSearch(
+      source,
+      state.extQuery[source],
+      state.extMcVersion[source] || undefined,
+      state.extLoader[source] || undefined,
+      0,
+      24
+    );
+    state.extLoadedOnce[source] = true;
+  } catch (err) {
+    state.extError[source] = errMsg(err);
+  } finally {
+    state.extLoading[source] = false;
+    render();
+  }
+}
+
+async function openExternalVersionPicker(target: NonNullable<UiState["extPickerTarget"]>) {
+  state.extPickerTarget = target;
+  state.extPickerVersions = [];
+  state.extPickerLoading = true;
+  state.modalError = null;
+  state.modal = "ext-versions";
+  render();
+  try {
+    state.extPickerVersions = await ipc.externalVersions(target.source, target.projectId);
+  } catch (err) {
+    state.modalError = errMsg(err);
+  } finally {
+    state.extPickerLoading = false;
+    render();
+  }
+}
+
+async function installExternalVersion(versionId: string) {
+  const target = state.extPickerTarget;
+  if (!target || state.extInstallingPackId) return;
+  state.modal = null;
+  state.globalError = null;
+  state.infoBanner = null;
+  state.extInstallingPackId = target.packId;
+  state.downloadProgress[target.packId] = null;
+  render();
+  try {
+    const outcome = await ipc.externalInstall({
+      source: target.source,
+      projectId: target.projectId,
+      slug: target.slug,
+      versionId,
+      name: target.name,
+      tagline: target.tagline,
+      iconUrl: target.iconUrl,
+    });
+    state.externalInstalled = await ipc.externalInstalledList();
+    if ((state.settings.hiddenFromRail ?? []).includes(outcome.installed.packId)) {
+      state.settings.hiddenFromRail = state.settings.hiddenFromRail.filter(
+        (id) => id !== outcome.installed.packId
+      );
+      state.settings = await ipc.saveSettings(state.settings);
+    }
+    state.view = "external-pack";
+    state.selectedPackId = outcome.installed.packId;
+    state.detailTab = "overview";
+    if (outcome.manualDownloads.length > 0) {
+      state.manualDownloads = outcome.manualDownloads;
+      state.manualDownloadsPackId = outcome.installed.packId;
+      state.modal = "manual-downloads";
+    }
+  } catch (err) {
+    state.globalError = errMsg(err);
+  } finally {
+    state.extInstallingPackId = null;
+    state.downloadProgress[target.packId] = null;
+    render();
+  }
+}
+
+async function handleLaunchById(packId: string) {
+  if (!activeAccount()) {
+    state.modal = "accounts";
+    state.modalError = null;
+    render();
+    return;
+  }
+  state.globalError = null;
+  state.infoBanner = null;
+  state.runningPackId = packId;
+  render();
+  try {
+    await ipc.launchGame(packId);
+    try {
+      await getCurrentWindow().minimize();
+    } catch {
+      // ignore
+    }
+  } catch (err) {
+    state.runningPackId = null;
+    state.launchProgress[packId] = null;
+    state.globalError = errMsg(err);
+    render();
   }
 }
 
@@ -420,7 +631,13 @@ async function handleUninstall(packId: string) {
         (id) => id !== packId
       );
     }
+    const wasExternal = state.externalInstalled.some((e) => e.packId === packId);
+    state.externalInstalled = await ipc.externalInstalledList();
     state.modal = null;
+    if (wasExternal && state.view === "external-pack" && state.selectedPackId === packId) {
+      state.view = "explore";
+      state.selectedPackId = null;
+    }
   } catch (err) {
     state.modalError = errMsg(err);
   }
@@ -469,7 +686,9 @@ function renderRail(): string {
       const snap = state.snapshots[pack.id];
       const installed = isInstalled(pack.id);
       const needsUpdate = snap?.state === "update";
-      const isSelected = state.view === "pack" && state.selectedPackId === pack.id;
+      const isSelected =
+        (state.view === "pack" || state.view === "external-pack") &&
+        state.selectedPackId === pack.id;
       const dot = needsUpdate
         ? `<span class="rail-dot update"></span>`
         : installed
@@ -498,6 +717,27 @@ function renderRail(): string {
           <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
         </svg>
       </button>
+      ${
+        state.info?.enableModrinth
+          ? `<button class="rail-btn modrinth ${state.view === "modrinth" ? "active" : ""}" data-nav="modrinth" title="${esc(s.modrinthTitle)}">
+               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                 <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                 <path d="M2 17l10 5 10-5"></path>
+                 <path d="M2 12l10 5 10-5"></path>
+               </svg>
+             </button>`
+          : ""
+      }
+      ${
+        state.info?.enableCurseforge
+          ? `<button class="rail-btn curseforge ${state.view === "curseforge" ? "active" : ""}" data-nav="curseforge" title="${esc(s.curseforgeTitle)}">
+               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                 <path d="M12 2c1.5 3.5 5 5 5 9a5 5 0 0 1-10 0c0-1.6.7-3 1.5-4.2C8.8 8.8 10 9.5 10 9.5S9.5 5.5 12 2z"></path>
+                 <path d="M8 20h8"></path>
+               </svg>
+             </button>`
+          : ""
+      }
       <div class="rail-divider"></div>
       <div class="rail-packs">${packIcons}</div>
       <div class="rail-divider"></div>
@@ -528,7 +768,17 @@ function renderTopbar(): string {
   const s = t(state.settings.language);
   const acct = activeAccount();
   const pack = selectedPack();
-  const crumb = state.view === "pack" && pack ? pack.name : s.explore;
+  const extPack = selectedExternalPack();
+  const crumb =
+    state.view === "pack" && pack
+      ? pack.name
+      : state.view === "external-pack" && extPack
+        ? extPack.name
+        : state.view === "modrinth"
+          ? s.modrinthTitle
+          : state.view === "curseforge"
+            ? s.curseforgeTitle
+            : s.explore;
   const updatePill = state.launcherUpdate
     ? `<button class="pill-btn update-pill" data-action="self-update" ${state.launcherUpdating ? "disabled" : ""}>
          ${state.launcherUpdating ? esc(s.launcherUpdating) : `↑ v${esc(state.launcherUpdate.version)}`}
@@ -956,6 +1206,298 @@ function renderPackDetail(pack: CatalogPack): string {
   `;
 }
 
+function renderExternalBrowser(source: ExternalSource): string {
+  const s = t(state.settings.language);
+  const title = source === "modrinth" ? s.modrinthTitle : s.curseforgeTitle;
+  const subtitle = source === "modrinth" ? s.modrinthSubtitle : s.curseforgeSubtitle;
+  const query = state.extQuery[source];
+  const mc = state.extMcVersion[source];
+  const loader = state.extLoader[source];
+  const loading = state.extLoading[source];
+  const err = state.extError[source];
+  const hits = state.extResults[source];
+
+  const notConfiguredHtml =
+    source === "curseforge" && !state.info?.curseforgeConfigured
+      ? `<div class="empty-state">${esc(s.cfNotConfigured)}</div>`
+      : "";
+
+  const errHtml = err
+    ? `<div class="notice-bar error" style="border-radius:10px">${esc(err)}</div>`
+    : "";
+
+  let bodyHtml = "";
+  if (notConfiguredHtml) {
+    bodyHtml = notConfiguredHtml;
+  } else if (loading) {
+    bodyHtml = `<div class="empty-state">${esc(s.loadingResults)}</div>`;
+  } else if (hits.length === 0) {
+    bodyHtml = `<div class="empty-state">${esc(s.noExternalResults)}</div>`;
+  } else {
+    bodyHtml = `<div class="ext-grid">${hits
+      .map((h) => {
+        const installed = state.externalInstalled.find((e) => e.packId === h.packId);
+        const icon = h.iconUrl
+          ? `<img src="${esc(h.iconUrl)}" alt="${esc(h.name)}" />`
+          : `<span class="rail-pack-monogram">${esc(monogram(h.name))}</span>`;
+        const loaders = h.loaders
+          .slice(0, 3)
+          .map((l) => `<span class="tag-pill">${esc(l)}</span>`)
+          .join("");
+        const actionBtn = installed
+          ? `<button class="btn btn-sm" data-open-pack="${esc(h.packId)}">${esc(s.viewPack)}</button>`
+          : `<button class="btn btn-sm btn-primary" data-ext-pick="${esc(h.projectId)}" data-ext-source="${esc(source)}">${esc(s.chooseVersion)}</button>`;
+        return `
+          <article class="ext-card">
+            <div class="ext-card-head">
+              <div class="pack-icon-box">${icon}</div>
+              <div style="min-width:0;flex:1">
+                <h3 class="pack-card-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.name)}</h3>
+                <div class="pack-card-meta">${esc(h.author || source)} · ↓ ${esc(formatDownloads(h.downloads))}</div>
+              </div>
+              ${installed ? `<span class="pack-badge-inline installed">${esc(s.statusInstalled)}</span>` : ""}
+            </div>
+            <p class="pack-card-tagline">${esc(h.tagline)}</p>
+            <div class="ext-card-foot">
+              <div class="tag-row">${loaders}</div>
+              ${actionBtn}
+            </div>
+          </article>
+        `;
+      })
+      .join("")}</div>`;
+  }
+
+  return `
+    <div class="explore-wrap">
+      <div class="explore-header">
+        <div>
+          <h1>${esc(title)}</h1>
+          <p>${esc(subtitle)}</p>
+        </div>
+      </div>
+      <form id="ext-search-form" class="ext-toolbar" data-ext-source="${esc(source)}">
+        <input
+          id="ext-search-input"
+          class="search-input"
+          type="text"
+          placeholder="${esc(s.searchPlaceholder)}"
+          value="${esc(query)}"
+        />
+        <select id="ext-mc-select" class="ext-select">
+          <option value="" ${mc === "" ? "selected" : ""}>${esc(s.allVersions)}</option>
+          <option value="1.21.4" ${mc === "1.21.4" ? "selected" : ""}>1.21.4</option>
+          <option value="1.21.1" ${mc === "1.21.1" ? "selected" : ""}>1.21.1</option>
+          <option value="1.20.1" ${mc === "1.20.1" ? "selected" : ""}>1.20.1</option>
+          <option value="1.19.2" ${mc === "1.19.2" ? "selected" : ""}>1.19.2</option>
+          <option value="1.18.2" ${mc === "1.18.2" ? "selected" : ""}>1.18.2</option>
+        </select>
+        <select id="ext-loader-select" class="ext-select">
+          <option value="" ${loader === "" ? "selected" : ""}>${esc(s.allLoaders)}</option>
+          <option value="neoforge" ${loader === "neoforge" ? "selected" : ""}>NeoForge</option>
+          <option value="forge" ${loader === "forge" ? "selected" : ""}>Forge</option>
+          <option value="fabric" ${loader === "fabric" ? "selected" : ""}>Fabric</option>
+        </select>
+        <button class="btn btn-primary" type="submit" ${loading ? "disabled" : ""}>${esc(s.searchBtn)}</button>
+      </form>
+      ${errHtml}
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderExternalPackDetail(ext: InstalledExternalPack): string {
+  const s = t(state.settings.language);
+  const icon = ext.iconUrl
+    ? `<img src="${esc(ext.iconUrl)}" alt="${esc(ext.name)}" />`
+    : `<span class="rail-pack-monogram" style="font-size:22px">${esc(monogram(ext.name))}</span>`;
+  const inRail = isShownInRail(ext.packId);
+
+  let tabContent = "";
+  if (state.detailTab === "options") {
+    const ov = state.settings.packOverrides[ext.packId];
+    const hasCustomRam = ov?.memoryMb != null;
+    const ramVal = effectiveRam(ext.packId);
+    const minRam = state.info?.minMemoryMb ?? 2048;
+    const maxRam = state.info?.maxMemoryMb ?? 16384;
+    tabContent = `
+      <div class="options-grid">
+        <div class="panel">
+          <h3>${esc(s.packRamOverride)}</h3>
+          <div class="field">
+            <label class="checkbox-row">
+              <input type="checkbox" id="pack-ram-global" ${!hasCustomRam ? "checked" : ""} />
+              <span>${esc(s.packRamUseGlobal)} (${esc(formatRam(state.settings.memoryMb))})</span>
+            </label>
+          </div>
+          <div class="field">
+            <div class="field-row">
+              <label for="pack-ram-slider">RAM</label>
+              <span class="spec-val">${esc(formatRam(ramVal))}</span>
+            </div>
+            <input
+              id="pack-ram-slider"
+              class="range-input"
+              type="range"
+              min="${minRam}"
+              max="${maxRam}"
+              step="256"
+              value="${ramVal}"
+              ${!hasCustomRam ? "disabled" : ""}
+            />
+          </div>
+        </div>
+        <div class="panel">
+          <h3>${esc(s.packActionsTitle)}</h3>
+          <div class="action-stack">
+            <button class="btn" data-ext-action="versions">${esc(s.checkUpdates)}</button>
+            <button class="btn" data-pack-action="open-dir">${esc(s.openFolder)}</button>
+            <button class="btn" data-pack-action="view-logs">${esc(s.viewLogs)}</button>
+            <button class="btn btn-danger" data-pack-action="uninstall">${esc(s.uninstallPack)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    tabContent = `
+      <div class="overview-grid">
+        <div class="panel">
+          <h3>${esc(s.aboutPack)}</h3>
+          <p class="pack-description">${esc(ext.tagline)}</p>
+          <div style="margin-top:18px">
+            <button class="btn" data-ext-action="versions">${esc(s.checkUpdates)}</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>${esc(s.technicalInfo)}</h3>
+          <div class="spec-list">
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.minecraftLabel)}</span>
+              <span class="spec-val">${esc(ext.minecraft)}</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.loaderLabel)}</span>
+              <span class="spec-val">${esc(ext.loader)} ${esc(ext.loaderVersion)}</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-label">${esc(s.installedVersion)}</span>
+              <span class="spec-val">${esc(ext.versionName)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <section class="detail-hero">
+      <div class="detail-hero-overlay"></div>
+      <button class="detail-back-btn" data-nav="explore">← ${esc(s.backToExplore)}</button>
+      <div class="detail-hero-content">
+        <div class="pack-icon-box lg">${icon}</div>
+        <div class="detail-title-col">
+          <div style="display:flex;align-items:center;gap:10px">
+            <h1>${esc(ext.name)}</h1>
+            <span class="source-pill ${esc(ext.source)}">${esc(ext.source)}</span>
+          </div>
+          <p class="detail-tagline">${esc(ext.tagline)}</p>
+        </div>
+        <button class="fav-btn ${inRail ? "active" : ""}" data-action="toggle-fav">
+          <span>${inRail ? "★" : "☆"}</span>
+          <span>${inRail ? esc(s.inFavorites) : esc(s.addFavorite)}</span>
+        </button>
+      </div>
+    </section>
+    <nav class="detail-tabs">
+      <button class="tab-btn ${state.detailTab !== "options" ? "active" : ""}" data-tab="overview">${esc(s.tabOverview)}</button>
+      <button class="tab-btn ${state.detailTab === "options" ? "active" : ""}" data-tab="options">${esc(s.tabOptions)}</button>
+    </nav>
+    <div class="detail-body">${tabContent}</div>
+  `;
+}
+
+function renderExternalActionBar(ext: InstalledExternalPack): string {
+  const s = t(state.settings.language);
+  const dl = state.downloadProgress[ext.packId];
+  const launch = state.launchProgress[ext.packId];
+  const isInstalling = state.extInstallingPackId === ext.packId;
+  const isRunning = state.runningPackId === ext.packId;
+
+  let statusText = `${s.installedVersion}: ${ext.versionName}`;
+  let metaText = `MC ${ext.minecraft} · ${ext.loader} ${ext.loaderVersion}`;
+  let percent = 0;
+  let showBar = false;
+  let btnLabel = s.btnPlay;
+  let btnDisabled = false;
+
+  if (isInstalling) {
+    showBar = true;
+    percent =
+      dl && dl.totalBytes > 0
+        ? Math.min(100, Math.round((dl.completedBytes * 100) / dl.totalBytes))
+        : 0;
+    statusText = dl
+      ? `${dl.completedFiles}/${dl.totalFiles} archivos · ${formatBytes(dl.completedBytes)}`
+      : s.installingPack;
+    metaText = dl && dl.speedBps > 0 ? `${formatBytes(dl.speedBps)}/s` : `${percent}%`;
+    btnLabel = s.installingPack;
+    btnDisabled = true;
+  } else if (isRunning) {
+    showBar = true;
+    percent = launch?.percent ?? 100;
+    statusText = launch?.detail || s.btnPlaying;
+    btnLabel = s.btnPlaying;
+    btnDisabled = true;
+  }
+
+  return `
+    <footer class="action-bar">
+      <div class="action-status">
+        <div class="action-status-top">
+          <span class="action-status-text">${esc(statusText)}</span>
+          <span class="action-status-meta">${esc(metaText)}</span>
+        </div>
+        ${
+          showBar
+            ? `<div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>`
+            : ""
+        }
+      </div>
+      <div class="action-buttons">
+        <button class="btn btn-primary btn-play" data-action="ext-play" ${btnDisabled ? "disabled" : ""}>
+          ${esc(btnLabel)}
+        </button>
+      </div>
+    </footer>
+  `;
+}
+
+function renderExternalInstallBar(): string {
+  const packId = state.extInstallingPackId;
+  if (!packId) return "";
+  const s = t(state.settings.language);
+  const dl = state.downloadProgress[packId];
+  const percent =
+    dl && dl.totalBytes > 0
+      ? Math.min(100, Math.round((dl.completedBytes * 100) / dl.totalBytes))
+      : 0;
+  const statusText = dl
+    ? `${s.installingPack} (${dl.completedFiles}/${dl.totalFiles} · ${formatBytes(dl.completedBytes)})`
+    : s.installingPack;
+  const metaText = dl && dl.speedBps > 0 ? `${formatBytes(dl.speedBps)}/s` : `${percent}%`;
+  return `
+    <footer class="action-bar">
+      <div class="action-status">
+        <div class="action-status-top">
+          <span class="action-status-text">${esc(statusText)}</span>
+          <span class="action-status-meta">${esc(metaText)}</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>
+      </div>
+    </footer>
+  `;
+}
+
 function renderActionBar(pack: CatalogPack): string {
   const s = t(state.settings.language);
   const snap = state.snapshots[pack.id];
@@ -1209,6 +1751,8 @@ function renderModal(): string {
 
   if (state.modal === "uninstall") {
     const pack = selectedPack();
+    const ext = selectedExternalPack();
+    const packTitle = pack?.name ?? ext?.name ?? "";
     return `
       <div class="modal-backdrop" data-close-modal>
         <div class="modal" role="dialog" aria-modal="true">
@@ -1218,7 +1762,7 @@ function renderModal(): string {
           </div>
           <div class="modal-body">
             ${modalErr}
-            <p style="margin:0;color:#cbd5e1">${esc(pack?.name ?? "")} — ${esc(s.uninstallConfirmDesc)}</p>
+            <p style="margin:0;color:#cbd5e1">${esc(packTitle)} — ${esc(s.uninstallConfirmDesc)}</p>
             <label class="checkbox-row">
               <input type="checkbox" id="uninstall-keep" ${state.uninstallKeepData ? "checked" : ""} />
               <span>${esc(s.uninstallKeepData)}</span>
@@ -1233,24 +1777,115 @@ function renderModal(): string {
     `;
   }
 
+  if (state.modal === "ext-versions" && state.extPickerTarget) {
+    const target = state.extPickerTarget;
+    const installed = state.externalInstalled.find((e) => e.packId === target.packId);
+    const listHtml = state.extPickerLoading
+      ? `<div class="empty-state">${esc(s.loadingResults)}</div>`
+      : state.extPickerVersions.length === 0
+        ? `<div class="empty-state">${esc(s.noExternalResults)}</div>`
+        : `<div class="version-list">${state.extPickerVersions
+            .map((v) => {
+              const isCur = installed?.versionId === v.versionId;
+              const meta = `${v.mcVersions.slice(0, 2).join(", ")} · ${v.loaders.join(", ")} · ${v.publishedAt}`;
+              return `
+                <div class="version-row ${isCur ? "current" : ""}">
+                  <div class="acct-info" style="min-width:0">
+                    <span class="acct-name" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.name || v.versionNumber)}</span>
+                    <span class="acct-kind">${esc(meta)}</span>
+                  </div>
+                  <button
+                    class="btn btn-sm ${isCur ? "" : "btn-primary"}"
+                    data-ext-install="${esc(v.versionId)}"
+                    ${state.extInstallingPackId ? "disabled" : ""}
+                  >
+                    ${isCur ? esc(s.statusInstalled) : installed ? esc(s.btnUpdate) : esc(s.btnInstall)}
+                  </button>
+                </div>
+              `;
+            })
+            .join("")}</div>`;
+
+    return `
+      <div class="modal-backdrop" data-close-modal>
+        <div class="modal wide" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h2>${esc(target.name)} — ${esc(s.chooseVersion)}</h2>
+            <button class="win-btn" data-close-modal>✕</button>
+          </div>
+          <div class="modal-body">
+            ${modalErr}
+            ${listHtml}
+          </div>
+          <div class="modal-footer">
+            <button class="btn" data-close-modal>${esc(s.close)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.modal === "manual-downloads") {
+    const rows = state.manualDownloads
+      .map(
+        (m) => `
+          <div class="version-row">
+            <div class="acct-info" style="min-width:0">
+              <span class="acct-name">${esc(m.fileName)}</span>
+              <span class="acct-kind">CurseForge #${m.projectId}</span>
+            </div>
+            <button class="btn btn-sm btn-primary" data-open-url="${esc(m.websiteUrl)}">
+              ${esc(s.openLink)}
+            </button>
+          </div>
+        `
+      )
+      .join("");
+    return `
+      <div class="modal-backdrop" data-close-modal>
+        <div class="modal wide" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h2>${esc(s.manualDownloadsTitle)}</h2>
+            <button class="win-btn" data-close-modal>✕</button>
+          </div>
+          <div class="modal-body">
+            <p class="field-hint" style="margin:0">${esc(s.manualDownloadsDesc)}</p>
+            <div class="version-list">${rows}</div>
+          </div>
+          <div class="modal-footer">
+            ${
+              state.manualDownloadsPackId
+                ? `<button class="btn" data-open-manual-dir="${esc(state.manualDownloadsPackId)}">${esc(s.openFolder)}</button>`
+                : ""
+            }
+            <button class="btn btn-primary" data-close-modal>${esc(s.close)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return "";
 }
 
 function renderContextMenu(): string {
   const ctx = state.contextMenu;
   if (!ctx) return "";
-  const pack = state.catalog?.packs.find((p) => p.id === ctx.packId);
-  if (!pack) return "";
+  const official = state.catalog?.packs.find((p) => p.id === ctx.packId);
+  const ext = state.externalInstalled.find((p) => p.packId === ctx.packId);
+  const packName = official?.name ?? ext?.name;
+  const packId = official?.id ?? ext?.packId;
+  if (!packName || !packId) return "";
   const s = t(state.settings.language);
-  const pinned = isPinned(pack.id);
-  const isFirstPinned = (state.settings.pinnedPacks ?? [])[0] === pack.id;
-  const installed = isInstalled(pack.id);
+  const pinned = isPinned(packId);
+  const isFirstPinned = (state.settings.pinnedPacks ?? [])[0] === packId;
+  const installed = isInstalled(packId);
   const left = Math.min(ctx.x, Math.max(12, window.innerWidth - 230));
   const top = Math.min(ctx.y, Math.max(12, window.innerHeight - 170));
 
   return `
     <div class="ctx-menu" style="left:${left}px;top:${top}px" role="menu">
-      <div class="ctx-menu-title">${esc(pack.name)}</div>
+      <div class="ctx-menu-title">${esc(packName)}</div>
       ${
         !isFirstPinned
           ? `<button class="ctx-item" data-ctx-action="pin">★ ${esc(s.pinToTop)}</button>`
@@ -1276,9 +1911,23 @@ function render() {
   if (!root) return;
 
   const pack = selectedPack();
-  const mainHtml =
-    state.view === "pack" && pack ? renderPackDetail(pack) : renderExplore();
-  const footerHtml = state.view === "pack" && pack ? renderActionBar(pack) : "";
+  const extPack = selectedExternalPack();
+  let mainHtml = "";
+  let footerHtml = "";
+
+  if (state.view === "pack" && pack) {
+    mainHtml = renderPackDetail(pack);
+    footerHtml = renderActionBar(pack);
+  } else if (state.view === "external-pack" && extPack) {
+    mainHtml = renderExternalPackDetail(extPack);
+    footerHtml = renderExternalActionBar(extPack);
+  } else if (state.view === "modrinth" || state.view === "curseforge") {
+    mainHtml = renderExternalBrowser(state.view);
+    footerHtml = renderExternalInstallBar();
+  } else {
+    mainHtml = renderExplore();
+    footerHtml = renderExternalInstallBar();
+  }
 
   root.innerHTML = `
     <div class="shell">
@@ -1312,6 +1961,83 @@ function bindEvents(root: HTMLElement) {
     el.addEventListener("click", () => {
       state.view = "explore";
       render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-nav='modrinth']").forEach((el) => {
+    el.addEventListener("click", () => {
+      void openExternalBrowser("modrinth");
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-nav='curseforge']").forEach((el) => {
+    el.addEventListener("click", () => {
+      void openExternalBrowser("curseforge");
+    });
+  });
+
+  // External browser search & version picking
+  const extForm = root.querySelector<HTMLFormElement>("#ext-search-form");
+  if (extForm) {
+    const src = extForm.dataset.extSource as ExternalSource;
+    const inp = root.querySelector<HTMLInputElement>("#ext-search-input");
+    const mcSel = root.querySelector<HTMLSelectElement>("#ext-mc-select");
+    const ldSel = root.querySelector<HTMLSelectElement>("#ext-loader-select");
+    inp?.addEventListener("input", () => {
+      state.extQuery[src] = inp.value;
+    });
+    mcSel?.addEventListener("change", () => {
+      state.extMcVersion[src] = mcSel.value;
+      void searchExternal(src);
+    });
+    ldSel?.addEventListener("change", () => {
+      state.extLoader[src] = ldSel.value;
+      void searchExternal(src);
+    });
+    extForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (inp) state.extQuery[src] = inp.value;
+      void searchExternal(src);
+    });
+  }
+
+  root.querySelectorAll<HTMLElement>("[data-ext-pick]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const pid = el.dataset.extPick;
+      const src = el.dataset.extSource as ExternalSource | undefined;
+      if (!pid || !src) return;
+      const hit = state.extResults[src].find((h) => h.projectId === pid);
+      if (!hit) return;
+      void openExternalVersionPicker({
+        source: hit.source,
+        projectId: hit.projectId,
+        slug: hit.slug,
+        packId: hit.packId,
+        name: hit.name,
+        tagline: hit.tagline,
+        iconUrl: hit.iconUrl,
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-ext-install]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const vid = el.dataset.extInstall;
+      if (vid) void installExternalVersion(vid);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-open-url]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const url = el.dataset.openUrl;
+      if (url) void ipc.openExternalUrl(url);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-open-manual-dir]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const pid = el.dataset.openManualDir;
+      if (pid) void ipc.openGameDir(pid);
     });
   });
 
@@ -1478,9 +2204,68 @@ function bindEvents(root: HTMLElement) {
     }
   });
 
+  // External pack detail actions
+  const extPack = selectedExternalPack();
+  if (state.view === "external-pack" && extPack) {
+    root.querySelector("[data-action='toggle-fav']")?.addEventListener("click", () => {
+      void togglePackFavorite(extPack.packId);
+    });
+    root.querySelector("[data-action='ext-play']")?.addEventListener("click", () => {
+      void handleLaunchById(extPack.packId);
+    });
+    root.querySelector("[data-ext-action='versions']")?.addEventListener("click", () => {
+      void openExternalVersionPicker({
+        source: extPack.source,
+        projectId: extPack.projectId,
+        slug: extPack.slug,
+        packId: extPack.packId,
+        name: extPack.name,
+        tagline: extPack.tagline,
+        iconUrl: extPack.iconUrl,
+      });
+    });
+    root.querySelector("[data-pack-action='open-dir']")?.addEventListener("click", () => {
+      void ipc.openGameDir(extPack.packId).catch((err) => {
+        state.globalError = errMsg(err);
+        render();
+      });
+    });
+    root.querySelector("[data-pack-action='view-logs']")?.addEventListener("click", async () => {
+      try {
+        state.logsContent = await ipc.readLatestLog(extPack.packId);
+        state.modal = "logs";
+      } catch (err) {
+        state.globalError = errMsg(err);
+      }
+      render();
+    });
+    root.querySelector("[data-pack-action='uninstall']")?.addEventListener("click", () => {
+      state.uninstallKeepData = true;
+      state.modalError = null;
+      state.modal = "uninstall";
+      render();
+    });
+    const ramGlobal = root.querySelector<HTMLInputElement>("#pack-ram-global");
+    ramGlobal?.addEventListener("change", async () => {
+      const ov = { ...(state.settings.packOverrides[extPack.packId] ?? {}) };
+      ov.memoryMb = ramGlobal.checked ? null : state.settings.memoryMb;
+      state.settings.packOverrides[extPack.packId] = ov;
+      state.settings = await ipc.saveSettings(state.settings);
+      render();
+    });
+    const ramSlider = root.querySelector<HTMLInputElement>("#pack-ram-slider");
+    ramSlider?.addEventListener("change", async () => {
+      const ov = { ...(state.settings.packOverrides[extPack.packId] ?? {}) };
+      ov.memoryMb = Number(ramSlider.value);
+      state.settings.packOverrides[extPack.packId] = ov;
+      state.settings = await ipc.saveSettings(state.settings);
+      render();
+    });
+  }
+
   // Pack-level actions
   const pack = selectedPack();
-  if (pack) {
+  if (state.view === "pack" && pack) {
     root.querySelector("[data-action='toggle-fav']")?.addEventListener("click", () => {
       void togglePackFavorite(pack.id);
     });
@@ -1644,7 +2429,7 @@ function navigateBack() {
     render();
     return;
   }
-  if (state.view === "pack") {
+  if (state.view === "pack" || state.view === "external-pack") {
     state.view = "explore";
     render();
   }
@@ -1698,14 +2483,16 @@ async function bootstrap() {
     }
   });
 
-  const [info, settings, accounts] = await Promise.all([
+  const [info, settings, accounts, externalInstalled] = await Promise.all([
     ipc.appInfo(),
     ipc.getSettings(),
     ipc.accountsList(),
+    ipc.externalInstalledList(),
   ]);
   state.info = info;
   state.settings = settings;
   state.accounts = accounts;
+  state.externalInstalled = externalInstalled;
 
   await Promise.all([
     ipc.onPackProgress((p) => {

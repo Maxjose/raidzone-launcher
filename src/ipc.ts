@@ -31,6 +31,66 @@ export interface AppInfo {
   maxMemoryMb: number;
   discordUrl: string;
   cdnBaseUrl: string;
+  enableModrinth: boolean;
+  enableCurseforge: boolean;
+  curseforgeConfigured: boolean;
+}
+
+export type ExternalSource = "modrinth" | "curseforge";
+
+export interface ExternalSearchHit {
+  source: ExternalSource;
+  projectId: string;
+  slug: string;
+  packId: string;
+  name: string;
+  tagline: string;
+  author: string;
+  iconUrl: string | null;
+  downloads: number;
+  categories: string[];
+  mcVersions: string[];
+  loaders: string[];
+}
+
+export interface ExternalVersion {
+  versionId: string;
+  name: string;
+  versionNumber: string;
+  mcVersions: string[];
+  loaders: string[];
+  publishedAt: string;
+  downloadUrl: string | null;
+  fileName: string;
+  fileSize: number;
+}
+
+export interface InstalledExternalPack {
+  source: ExternalSource;
+  packId: string;
+  projectId: string;
+  slug: string;
+  versionId: string;
+  versionName: string;
+  name: string;
+  tagline: string;
+  iconUrl: string | null;
+  minecraft: string;
+  loader: string;
+  loaderVersion: string;
+  managedFiles: string[];
+}
+
+export interface ManualDownloadItem {
+  projectId: number;
+  fileId: number;
+  fileName: string;
+  websiteUrl: string;
+}
+
+export interface ExternalInstallOutcome {
+  installed: InstalledExternalPack;
+  manualDownloads: ManualDownloadItem[];
 }
 
 export type CatalogPackStatus = "active" | "coming_soon" | "archived";
@@ -157,6 +217,36 @@ export const ipc = {
 
   catalogRefresh: () => invoke<CatalogSnapshot>("catalog_refresh"),
   openDiscord: () => invoke<void>("open_discord"),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  externalInstalledList: () => invoke<InstalledExternalPack[]>("external_installed_list"),
+  externalSearch: (
+    source: ExternalSource,
+    query: string,
+    mcVersion?: string,
+    loader?: string,
+    offset?: number,
+    limit?: number
+  ) =>
+    invoke<ExternalSearchHit[]>("external_search", {
+      source,
+      query,
+      mcVersion: mcVersion || null,
+      loader: loader || null,
+      offset: offset ?? 0,
+      limit: limit ?? 20,
+    }),
+  externalVersions: (source: ExternalSource, projectId: string) =>
+    invoke<ExternalVersion[]>("external_versions", { source, projectId }),
+  externalInstall: (params: {
+    source: ExternalSource;
+    projectId: string;
+    slug: string;
+    versionId: string;
+    name: string;
+    tagline: string;
+    iconUrl: string | null;
+  }) => invoke<ExternalInstallOutcome>("external_install", params),
 
   packStatus: (packId: string) => invoke<PackSnapshot>("pack_status", { packId }),
   packCheck: (packId: string) => invoke<PackSnapshot>("pack_check", { packId }),

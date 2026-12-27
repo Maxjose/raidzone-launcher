@@ -1,9 +1,7 @@
 @echo off
 setlocal
 rem Verifica TypeScript/Vite y ejecuta los tests unitarios de Rust para RaidZone Launcher.
-subst R: /D >nul 2>&1
-subst R: "%~dp0." >nul 2>&1
-set "CARGO_TARGET_DIR=R:\src-tauri\target"
+set "CARGO_TARGET_DIR=C:\Temp\raidzone-target"
 if exist "%USERPROFILE%\.cargo\winlibs-fix.specs" (
   for %%I in ("%USERPROFILE%\.cargo\winlibs-fix.specs") do set "RUSTFLAGS=-C link-arg=-specs=%%~sI"
 )

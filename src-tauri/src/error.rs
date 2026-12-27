@@ -7,6 +7,8 @@ pub enum AppError {
     Io(#[from] std::io::Error),
     #[error("Datos no válidos: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("Error de red: {0}")]
+    Http(#[from] reqwest::Error),
     #[error("{0}")]
     Tauri(#[from] tauri::Error),
     #[error("{0}")]

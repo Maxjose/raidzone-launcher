@@ -1,19 +1,30 @@
-//! Central brand & infrastructure constants for RaidZone Launcher.
-//!
-//! When the final CDN domain or Azure Entra ID Client ID is ready, update the constants here
-//! (and `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`).
+//! Central brand, infrastructure and feature-flag constants for RaidZone Launcher.
 
 #[allow(dead_code)]
 pub const APP_NAME: &str = "RaidZone";
-pub const USER_AGENT: &str = "RaidZone-Launcher/1";
+pub const USER_AGENT: &str = "RaidZone-Launcher/1 (https://raidzone.online)";
 pub const KEYRING_SERVICE: &str = "com.raidzone.launcher";
 
 /// RaidZone CDN base URL (no trailing slash).
 pub const CDN_BASE_URL: &str = "https://cdn.raidzone.online";
 pub const CATALOG_URL: &str = "https://cdn.raidzone.online/catalog.json";
 pub const META_BASE_URL: &str = "https://cdn.raidzone.online/meta/v1/";
+pub const PRISM_META_BASE_URL: &str = "https://meta.prismlauncher.org/v1/";
 
 pub const DISCORD_URL: &str = "https://discord.gg/uDSpwdBfnt";
 
 /// Application (client) ID from Microsoft Entra ID registration for RaidZone Launcher.
 pub const MS_CLIENT_ID: &str = "21a7baea-b371-4c7d-b5ca-dbd8d5126e6a";
+
+// ==================== EXTERNAL PROVIDER FEATURE FLAGS ====================
+// Flip either boolean to `false` to disable the tab & backend endpoints cleanly.
+pub const ENABLE_MODRINTH: bool = true;
+pub const ENABLE_CURSEFORGE: bool = true;
+
+/// Modrinth public API v2 base URL (no API key required).
+pub const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
+
+/// CurseForge API v1 base URL (set to your proxy URL, e.g. Cloudflare Worker, or official API).
+pub const CURSEFORGE_API_BASE: &str = "https://api.curseforge.com/v1";
+/// CurseForge API Key (optional if using a proxy that injects `x-api-key`).
+pub const CURSEFORGE_API_KEY: &str = "";

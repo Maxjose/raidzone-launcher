@@ -91,6 +91,22 @@ export interface Strings {
   viewIcons: string;
   viewList: string;
   backToExplore: string;
+  modrinthTitle: string;
+  modrinthSubtitle: string;
+  curseforgeTitle: string;
+  curseforgeSubtitle: string;
+  searchBtn: string;
+  allVersions: string;
+  allLoaders: string;
+  chooseVersion: string;
+  checkUpdates: string;
+  loadingResults: string;
+  noExternalResults: string;
+  installingPack: string;
+  manualDownloadsTitle: string;
+  manualDownloadsDesc: string;
+  openLink: string;
+  cfNotConfigured: string;
 }
 
 const ES: Strings = {
@@ -184,6 +200,24 @@ const ES: Strings = {
   viewIcons: "Vista íconos",
   viewList: "Vista listado",
   backToExplore: "Volver a Explorar",
+  modrinthTitle: "Modrinth",
+  modrinthSubtitle: "Busca, instala y actualiza miles de modpacks directamente desde Modrinth.",
+  curseforgeTitle: "CurseForge",
+  curseforgeSubtitle: "Explora e instala modpacks comunitarios desde CurseForge.",
+  searchBtn: "Buscar",
+  allVersions: "Todas las versiones",
+  allLoaders: "Todos los loaders",
+  chooseVersion: "Elegir versión",
+  checkUpdates: "Cambiar / Actualizar versión",
+  loadingResults: "Cargando modpacks...",
+  noExternalResults: "No se encontraron modpacks para esta búsqueda.",
+  installingPack: "Instalando modpack...",
+  manualDownloadsTitle: "Descargas manuales requeridas",
+  manualDownloadsDesc:
+    "Algunos autores en CurseForge bloquean la descarga automática. Descarga estos archivos en tu navegador y colócalos en la carpeta mods/ del modpack:",
+  openLink: "Abrir enlace",
+  cfNotConfigured:
+    "CurseForge requiere configurar una API Key gratuita (console.curseforge.com) o un proxy en src-tauri/src/brand.rs. Mientras tanto, Modrinth funciona al 100% sin clave.",
 };
 
 const EN: Strings = {
@@ -277,6 +311,24 @@ const EN: Strings = {
   viewIcons: "Icon view",
   viewList: "List view",
   backToExplore: "Back to Explore",
+  modrinthTitle: "Modrinth",
+  modrinthSubtitle: "Browse, install and update thousands of modpacks directly from Modrinth.",
+  curseforgeTitle: "CurseForge",
+  curseforgeSubtitle: "Explore and install community modpacks from CurseForge.",
+  searchBtn: "Search",
+  allVersions: "All versions",
+  allLoaders: "All loaders",
+  chooseVersion: "Select version",
+  checkUpdates: "Change / Update version",
+  loadingResults: "Loading modpacks...",
+  noExternalResults: "No modpacks found for this search.",
+  installingPack: "Installing modpack...",
+  manualDownloadsTitle: "Manual downloads required",
+  manualDownloadsDesc:
+    "Some CurseForge authors block automated downloads. Download these files in your browser and drop them into the modpack's mods/ folder:",
+  openLink: "Open link",
+  cfNotConfigured:
+    "CurseForge requires a free API Key (console.curseforge.com) or proxy configured in src-tauri/src/brand.rs. Modrinth works out of the box with no key.",
 };
 
 export function t(lang: Language): Strings {
